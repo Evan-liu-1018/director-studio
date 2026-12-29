@@ -20,7 +20,10 @@ type Props = {
   raw: boolean;
   generate: (path: string) => void;
   upload: (path: string) => void;
+  removeImage: (path: string) => void;
   disabled: boolean;
+  needsPrompt: boolean;
+  needsViews: boolean;
   dirty: boolean;
   copy: (s: string) => void;
 };
@@ -194,7 +197,7 @@ function ShotList({ v, draft, edit, copy, disabled }: Props) {
           ))}
           <p>{formatted}</p>
           <button
-            disabled={formatted.includes("@{")}
+            disabled={!formatted.trim() || formatted.includes("@{")}
             onClick={() => copy(formatted)}
           >
             <Copy />
@@ -242,39 +245,59 @@ export function Editor(props: Props) {
         <h3>
           {pics.filter((x) => v.Images[x.path]).length} / {pics.length} 张图片
         </h3>
-        {dirty && <p>请先保存阶段配置，再导入图片。</p>}
-        {!pics.length && <p className="empty">本章无此类资源，可直接确认</p>}
+        {dirty && <p>生成时会保存阶段配置。导入图片前请先保存配置。</p>}
+        {!pics.length && <p className="empty">本章暂无此类资源</p>}
         <div className="grid">
-          {pics.map((x) => (
-            <div className="card" key={x.path}>
-              <button
-                className="photo"
-                disabled={!v.Images[x.path]}
-                onClick={() => view(x.path)}
-              >
-                {v.Images[x.path] ? (
-                  <Picture key={v.Images[x.path]} path={x.path} />
-                ) : (
-                  <ImagePlus />
-                )}
-              </button>
-              <h3>{x.name}</h3>
-              <small>{x.path}</small>
-              <button
-                disabled={disabled || dirty}
-                onClick={() => upload(x.path)}
-              >
-                <Upload />
-                选择图片
-              </button>
-              <button
-                disabled={disabled || dirty}
-                onClick={() => props.generate(x.path)}
-              >
-                在 {props.app} 中生成此图
-              </button>
-            </div>
-          ))}
+          {pics.map((x) => {
+            const missingReference = x.reference && !v.Images[x.reference];
+            const missingPrompt = x.reference
+              ? props.needsViews
+              : props.needsPrompt;
+            return (
+              <div className="card" key={x.path}>
+                <button
+                  className="photo"
+                  disabled={!v.Images[x.path]}
+                  onClick={() => view(x.path)}
+                >
+                  {v.Images[x.path] ? (
+                    <Picture key={v.Images[x.path]} path={x.path} />
+                  ) : (
+                    <ImagePlus />
+                  )}
+                </button>
+                <div className="row">
+                  <h3>{x.name}</h3>
+                  {v.Images[x.path] && (
+                    <button
+                      disabled={disabled || dirty}
+                      aria-label={"移除图片 " + x.name}
+                      title="移到本章历史目录"
+                      onClick={() => props.removeImage(x.path)}
+                    >
+                      <Trash2 />
+                    </button>
+                  )}
+                </div>
+                <small>{x.path}</small>
+                <button
+                  disabled={disabled || dirty}
+                  onClick={() => upload(x.path)}
+                >
+                  <Upload />
+                  选择图片
+                </button>
+                <button
+                  disabled={disabled || missingPrompt || !!missingReference}
+                  onClick={() => props.generate(x.path)}
+                >
+                  {missingReference
+                    ? "请先生成或导入形象图"
+                    : "在 " + props.app + " 中生成此图"}
+                </button>
+              </div>
+            );
+          })}
         </div>
         {zoom && (
           <Modal title={zoom} close={() => view("")}>
@@ -306,7 +329,8 @@ export function Editor(props: Props) {
   if (i === 9) return <ShotList {...props} />;
   const savedAssets = list<Asset>(v.Text[i]) ?? [];
   const linked = (id: string) =>
-    v.LinkedIDs[id] === true && savedAssets.some((asset) => asset.id === id);
+    v.LinkedIDs[v.Files[i]][id] === true &&
+    savedAssets.some((asset) => asset.id === id);
   const lockedMessage = "已关联图片或分镜，不能修改或删除 ID";
   function change(k: number, changes: Partial<Asset>) {
     edit(
@@ -382,13 +406,40 @@ export function Editor(props: Props) {
                 title={locked ? lockedMessage : undefined}
                 onChange={(e) => change(k, { id: e.target.value })}
               />
+              {i === 3 && (
+                <input
+                  disabled={disabled}
+                  value={x.aliases ?? ""}
+                  aria-label="代称"
+                  placeholder="代称与备注"
+                  onChange={(e) => change(k, { aliases: e.target.value })}
+                />
+              )}
+              <label>
+                {i === 3
+                  ? "人物形象提示词"
+                  : i === 4
+                    ? "场景提示词"
+                    : "道具资料"}
+              </label>
               <textarea
                 disabled={disabled}
                 rows={6}
                 value={x.description}
-                placeholder="外观与设定"
+                placeholder={i === 3 ? "3D动漫风格，…" : "外观与设定"}
                 onChange={(e) => change(k, { description: e.target.value })}
               />
+              {i === 5 && (
+                <>
+                  <label>3D 动漫绘图提示词</label>
+                  <textarea
+                    disabled={disabled}
+                    rows={4}
+                    value={x.prompt3D ?? ""}
+                    onChange={(e) => change(k, { prompt3D: e.target.value })}
+                  />
+                </>
+              )}
               {x.origin && <small>来自 {x.origin}</small>}
             </div>
           );

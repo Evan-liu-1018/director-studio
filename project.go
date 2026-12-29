@@ -13,7 +13,12 @@ import (
 
 var dirs = []string{"00-original", "01-rewrite", "02-script", "03-characters", "04-scenes", "05-props", "06-portraits", "07-locations", "08-objects", "09-shots"}
 
+const preparationCount = 6
+
 func file(i int) string {
+	if i >= 6 && i <= 8 {
+		return dirs[i] + "/"
+	}
 	ext := ".md"
 	if i >= 3 {
 		ext = ".json"
@@ -22,8 +27,10 @@ func file(i int) string {
 }
 
 type Step struct {
-	Prompt, App, Approved string
-	AppOverride           bool
+	Prompt, App string
+	Approved    string `json:"Approved,omitempty"`
+	ViewsPrompt string
+	AppOverride bool
 }
 
 func blank() []Step {
@@ -42,9 +49,9 @@ type View struct {
 	Project
 	Dir                 string
 	Files, Text, Hashes []string
-	Ready               int
+	Unlocked, Confirmed []bool
 	Images              map[string]string
-	LinkedIDs           map[string]bool
+	LinkedIDs           map[string]map[string]bool
 	Restore             map[string]string
 	Recovery            *Recovery
 }
@@ -87,14 +94,17 @@ func read(r *os.Root) (View, error) {
 	}
 	for i := range dirs {
 		path := file(i)
-		b, e = r.ReadFile(path)
-		if e != nil && !os.IsNotExist(e) {
-			return v, e
+		var content []byte
+		if i < preparationCount || i == 9 {
+			content, e = r.ReadFile(path)
+			if e != nil && !os.IsNotExist(e) {
+				return v, e
+			}
 		}
 		v.Files = append(v.Files, path)
-		v.Text = append(v.Text, string(b))
+		v.Text = append(v.Text, string(content))
 		h := sha256.New()
-		h.Write(b)
+		h.Write(content)
 		if i >= 6 && i <= 8 {
 			for _, key := range imageKeys(v.Text[i-3], i) {
 				info, err := r.Stat(key)
@@ -108,20 +118,61 @@ func read(r *os.Root) (View, error) {
 		digest := fmt.Sprintf("%x", h.Sum(nil))
 		v.Hashes = append(v.Hashes, digest)
 	}
-	v.LinkedIDs = linkedAssets(v)
 	e = inspectLinks(r, &v)
-	v.updateReady()
+	v.updateProgress()
 	return v, e
 }
-func (v *View) updateReady() {
-	v.Ready = 0
-	for i, hash := range v.Hashes {
-		if v.Steps[i].Approved != hash || v.Restore[file(i)] != "" {
-			break
+
+// Dependencies precede their consumers, so one pass covers indirect changes.
+var prerequisites = [][]int{
+	0: nil,
+	1: {0},
+	2: {1},
+	3: {2},
+	4: {2},
+	5: {2},
+	6: {3},
+	7: {4},
+	8: {5},
+	9: {2, 3, 4, 5},
+}
+
+func (v *View) updateProgress() {
+	v.Unlocked = make([]bool, len(dirs))
+	v.Confirmed = make([]bool, preparationCount)
+	for i, deps := range prerequisites {
+		v.Unlocked[i] = true
+		for _, dep := range deps {
+			if !v.Confirmed[dep] {
+				v.Unlocked[i] = false
+				break
+			}
 		}
-		v.Ready++
+		if i < preparationCount {
+			confirmed := v.Unlocked[i] && v.Steps[i].Approved == v.Hashes[i] && v.Restore[file(i)] == ""
+			// Older approvals predate the character and prop prompt requirements.
+			if confirmed && (i == 3 || i == 5) {
+				confirmed = validateImagePrompts(i, v.Text[i], assets(v.Text[i])) == nil
+			}
+			v.Confirmed[i] = confirmed
+		}
 	}
 }
+
+func (v *View) invalidateDependents(i int) {
+	changed := make([]bool, preparationCount)
+	changed[i] = true
+	for j := i + 1; j < preparationCount; j++ {
+		for _, dep := range prerequisites[j] {
+			if changed[dep] {
+				v.Steps[j].Approved = ""
+				changed[j] = true
+				break
+			}
+		}
+	}
+}
+
 func newProject(name, source string, defaults []Step) Project {
 	steps := blank()
 	for i, s := range defaults {
@@ -173,6 +224,32 @@ func createChapter(path, source string, defaults []Step) error {
 	return os.Rename(temp, path)
 }
 
+func openChapter(r *os.Root) (View, error) {
+	v, err := read(r)
+	if err != nil {
+		return v, err
+	}
+	// Only backfill snapshots from unchanged approvals, never from external drafts.
+	created := false
+	for i := 3; i <= 5; i++ {
+		if v.Steps[i].Approved != v.Hashes[i] || assets(v.Text[i]) == nil {
+			continue
+		}
+		if _, err := r.Lstat(snapshot(i)); os.IsNotExist(err) {
+			if err := write(r, snapshot(i), []byte(v.Text[i])); err != nil {
+				return v, err
+			}
+			created = true
+		} else if err != nil {
+			return v, err
+		}
+	}
+	if created {
+		return read(r)
+	}
+	return v, nil
+}
+
 func (a *App) Open(root, space, name, source string) (View, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -208,18 +285,9 @@ func (a *App) Open(root, space, name, source string) (View, error) {
 		return v, e
 	}
 	defer r.Close()
-	v, e = read(r)
+	v, e = openChapter(r)
 	if e != nil {
 		return v, e
-	}
-	for i := 3; i <= 5; i++ {
-		if v.Steps[i].Approved == v.Hashes[i] && assets(v.Text[i]) != nil {
-			if _, err := r.Lstat(snapshot(i)); os.IsNotExist(err) {
-				if e = write(r, snapshot(i), []byte(v.Text[i])); e != nil {
-					return v, e
-				}
-			}
-		}
 	}
 	if b, err := r.ReadFile(recoveryFile); err == nil {
 		var draft Recovery
@@ -276,15 +344,21 @@ func (a *App) Save(old View, i int, content string, step Step, action string) (V
 	}
 	step.App = strings.TrimSpace(step.App)
 	step.Prompt = strings.TrimSpace(step.Prompt)
-	step.Approved = v.Steps[i].Approved
+	step.ViewsPrompt = strings.TrimSpace(step.ViewsPrompt)
+	if action == "confirm" && i >= preparationCount {
+		return v, errors.New("仅章节准备阶段可确认")
+	}
+	step.Approved = ""
+	if i < preparationCount {
+		step.Approved = v.Steps[i].Approved
+	}
 	if action != "config" {
-		emptyImages := i >= 6 && i <= 8 && len(imageKeys(v.Text[i-3], i)) == 0
-		skip := emptyImages && action == "confirm"
-		if action != "draft" && (i > v.Ready || i > 0 && step.Prompt == "" && !skip) {
+		hasPrompt := step.Prompt != "" || (action == "launch" && i == 6 && step.ViewsPrompt != "")
+		if action != "draft" && (!v.Unlocked[i] || i > 0 && !hasPrompt) {
 			return v, errors.New("请先确认前序阶段并填写提示词")
 		}
 		if action == "confirm" {
-			if e = validate(r, v, i, content); e != nil {
+			if e = validate(v, i, content); e != nil {
 				return v, e
 			}
 		}
@@ -293,7 +367,7 @@ func (a *App) Save(old View, i int, content string, step Step, action string) (V
 				return v, e
 			}
 		}
-		if content != v.Text[i] {
+		if (i < preparationCount || i == 9) && content != v.Text[i] {
 			if e = archive(r, file(i)); e != nil {
 				return v, e
 			}
@@ -306,7 +380,7 @@ func (a *App) Save(old View, i int, content string, step Step, action string) (V
 			}
 		}
 		if action == "confirm" {
-			if v.Text[i] != content || i > v.Ready {
+			if v.Text[i] != content || !v.Unlocked[i] {
 				return v, errors.New("内容已变更，请重新核对")
 			}
 			if i >= 3 && i <= 5 {
@@ -317,10 +391,8 @@ func (a *App) Save(old View, i int, content string, step Step, action string) (V
 			step.Approved = v.Hashes[i]
 		}
 	}
-	if step.Approved != v.Steps[i].Approved || v.Ready <= i || i > 0 && step.Prompt != v.Steps[i].Prompt {
-		for j := i + 1; j < 10; j++ {
-			v.Steps[j].Approved = ""
-		}
+	if i < preparationCount && (step.Approved != v.Steps[i].Approved || !v.Confirmed[i] || i > 0 && step.Prompt != v.Steps[i].Prompt) {
+		v.invalidateDependents(i)
 		if action != "confirm" {
 			step.Approved = ""
 		}
@@ -329,6 +401,6 @@ func (a *App) Save(old View, i int, content string, step Step, action string) (V
 	if e = put(r, manifest, v.Project); e != nil {
 		return v, e
 	}
-	v.updateReady()
+	v.updateProgress()
 	return v, nil
 }

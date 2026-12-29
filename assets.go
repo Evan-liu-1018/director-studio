@@ -11,6 +11,7 @@ import (
 	"image"
 	_ "image/jpeg"
 	"image/png"
+	"io"
 	"os"
 	"regexp"
 	"strings"
@@ -21,6 +22,7 @@ type Asset struct {
 	ID          string `json:"id"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
+	Prompt3D    string `json:"prompt3D,omitempty"`
 	Origin      string `json:"origin,omitempty"`
 }
 type Shot struct {
@@ -95,7 +97,34 @@ func references(s string, lookup map[string]string) (string, []string, error) {
 	}
 	return prompt, paths, err
 }
-func validate(r *os.Root, v View, i int, text string) error {
+func validateImagePrompts(i int, text string, list []Asset) error {
+	if list == nil {
+		return errors.New("请检查资源列表，应为 JSON 数组")
+	}
+	switch i {
+	case 3:
+		for _, x := range list {
+			if !strings.HasPrefix(strings.TrimSpace(x.Description), "3D动漫风格") {
+				return fmt.Errorf("人物 %s 的形象提示词须以“3D动漫风格”开头，代称请单独填写", x.Name)
+			}
+		}
+	case 5:
+		// Struct decoding ignores key case, but the editor reads the original JSON.
+		var props []map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(text), &props); err != nil {
+			return err
+		}
+		for j, prop := range props {
+			var prompt string
+			if json.Unmarshal(prop["prompt3D"], &prompt) != nil || strings.TrimSpace(prompt) == "" {
+				return fmt.Errorf("请为道具 %s 填写 3D 动漫绘图提示词，字段名须为 prompt3D", list[j].Name)
+			}
+		}
+	}
+	return nil
+}
+
+func validate(v View, i int, text string) error {
 	if strings.TrimSpace(text) == "" {
 		return errors.New("请先填写本阶段的创作结果")
 	}
@@ -104,39 +133,26 @@ func validate(r *os.Root, v View, i int, text string) error {
 	}
 	ids := map[string]bool{}
 	if i <= 5 {
-		for j := 3; j < i; j++ {
+		for j := 3; j <= 5; j++ {
+			if j == i {
+				continue
+			}
+			// A missing linked ID still belongs to its original catalog during recovery.
+			for id := range v.LinkedIDs[file(j)] {
+				ids[id] = true
+			}
 			for _, x := range assets(v.Text[j]) {
 				ids[x.ID] = true
 			}
 		}
 		list := assets(text)
-		if list == nil {
-			return errors.New("请检查资源列表，应为 JSON 数组")
-		}
 		for _, x := range list {
 			if !validID.MatchString(x.ID) || reserved.MatchString(x.ID) || strings.HasSuffix(x.ID, "-views") || ids[x.ID] || strings.TrimSpace(x.Name) == "" || strings.TrimSpace(x.Description) == "" {
 				return fmt.Errorf("资源字段不完整或 ID 无效、重复：%s", x.ID)
 			}
 			ids[x.ID] = true
 		}
-		return nil
-	}
-	if i < 9 {
-		if strings.TrimSpace(text) != "[]" {
-			return errors.New("图片阶段确认标记无效")
-		}
-		for _, path := range imageKeys(v.Text[i-3], i) {
-			f, e := r.Open(path)
-			if e != nil {
-				return e
-			}
-			_, e = decodeImage(f, true)
-			f.Close()
-			if e != nil {
-				return fmt.Errorf("图片损坏或格式错误：%s", path)
-			}
-		}
-		return nil
+		return validateImagePrompts(i, text, list)
 	}
 	lookup := available(v)
 	var list []Shot
@@ -154,7 +170,7 @@ func validate(r *os.Root, v View, i int, text string) error {
 	}
 	return nil
 }
-func (a *App) Export() (string, error) {
+func (a *App) Export(version string) (string, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	r, e := os.OpenRoot(a.dir)
@@ -166,10 +182,13 @@ func (a *App) Export() (string, error) {
 	if e != nil {
 		return "", e
 	}
-	if v.Ready != 10 {
-		return "", errors.New("请先确认全部阶段再导出")
+	if !v.Unlocked[9] {
+		return "", errors.New("请先确认人物、场景和道具清单")
 	}
-	if e = validate(r, v, 9, v.Text[9]); e != nil {
+	if version != v.Hashes[9] {
+		return "", errors.New("分镜已变化，请刷新后再导出")
+	}
+	if e = validate(v, 9, v.Text[9]); e != nil {
 		return "", e
 	}
 	var shots []Shot
@@ -184,6 +203,7 @@ func (a *App) Export() (string, error) {
 	}
 	defer r.RemoveAll(dest)
 	lookup := available(v)
+	verified := map[string]string{}
 	for j, x := range shots {
 		d := fmt.Sprintf("%s/%03d", dest, j+1)
 		if e = r.Mkdir(d, 0755); e != nil {
@@ -203,11 +223,23 @@ func (a *App) Export() (string, error) {
 			return "", e
 		}
 		for n, path := range paths {
-			b, err := r.ReadFile(path)
-			if err != nil {
-				return "", err
+			// Reuse the first verified copy for consistent references across shots.
+			source := verified[path]
+			if source == "" {
+				source = path
 			}
-			if e = write(r, fmt.Sprintf("%s/%02d.png", d, n+1), b); e != nil {
+			b, err := r.ReadFile(source)
+			if err != nil {
+				return "", fmt.Errorf("镜头 %s 缺少或无法读取参考图 %s：%w", x.ID, path, err)
+			}
+			target := fmt.Sprintf("%s/%02d.png", d, n+1)
+			if source == path {
+				if _, err := decodeImage(bytes.NewReader(b), true); err != nil {
+					return "", fmt.Errorf("镜头 %s 的参考图 %s 无效：%w", x.ID, path, err)
+				}
+				verified[path] = target
+			}
+			if e = write(r, target, b); e != nil {
 				return "", e
 			}
 		}
@@ -221,7 +253,7 @@ func (a *App) Export() (string, error) {
 	}
 	return final, nil
 }
-func decodeImage(f *os.File, pngOnly bool) (image.Image, error) {
+func decodeImage(f io.ReadSeeker, pngOnly bool) (image.Image, error) {
 	decoders <- struct{}{}
 	defer func() { <-decoders }()
 	cfg, format, e := image.DecodeConfig(f)
@@ -305,7 +337,7 @@ func (a *App) Upload(path string) error {
 	}
 	for i := 6; i <= 8; i++ {
 		for _, key := range imageKeys(v.Text[i-3], i) {
-			if key == path && v.Ready >= i && v.hasPrompt(i) {
+			if key == path && v.Unlocked[i] {
 				if e = archive(r, path); e != nil {
 					return e
 				}
@@ -315,6 +347,29 @@ func (a *App) Upload(path string) error {
 	}
 	return errors.New("资源不存在或该阶段尚未解锁")
 }
+func (a *App) RemoveImage(path, stamp string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	r, err := os.OpenRoot(a.dir)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	v, err := read(r)
+	if err != nil {
+		return err
+	}
+	if stamp != "" && v.Images[path] == stamp {
+		for i := 6; i <= 8; i++ {
+			if v.Unlocked[i] && strings.HasPrefix(path, file(i)) {
+				dest := fmt.Sprintf(".director/history/%d-%s", time.Now().UnixNano(), strings.TrimPrefix(path, file(i)))
+				return r.Rename(path, dest)
+			}
+		}
+	}
+	return errors.New("图片已变化或阶段未解锁，请刷新后重试")
+}
+
 func (a *App) Catalog(dir string, i int) ([]Asset, error) {
 	if i < 3 || i > 5 {
 		return nil, errors.New("阶段无效")
@@ -350,7 +405,7 @@ func (a *App) ImportAsset(dir string, i int, id, hash string) error {
 	if e != nil {
 		return e
 	}
-	if v.Ready < i || v.Hashes[i] != hash || !v.hasPrompt(i) {
+	if !v.Unlocked[i] || v.Hashes[i] != hash || !v.hasPrompt(i) {
 		return errors.New("阶段尚未解锁或已变化，请刷新后重试")
 	}
 	old, e := read(src)
@@ -397,31 +452,13 @@ func (a *App) ImportAsset(dir string, i int, id, hash string) error {
 	return errors.New("来源资源已变化，请重新选择")
 }
 
-// Track links even while the shot list is an unfinished JSON draft.
-func linkedAssets(v View) map[string]bool {
-	linked := map[string]bool{}
-	for _, match := range ref.FindAllStringSubmatch(v.Text[9], -1) {
-		linked[match[1]] = true
-	}
-	for i := 3; i <= 5; i++ {
-		for _, item := range assets(v.Text[i]) {
-			for _, path := range keys(i+3, item.ID) {
-				if v.Images[path] != "" {
-					linked[item.ID] = true
-				}
-			}
-		}
-	}
-	return linked
-}
-
 func protectAssetIDs(v View, i int, content string) error {
 	next := map[string]bool{}
 	for _, item := range assets(content) {
 		next[item.ID] = true
 	}
 	for _, item := range append(assets(v.Text[i]), assets(v.Restore[file(i)])...) {
-		if v.LinkedIDs[item.ID] && !next[item.ID] {
+		if v.LinkedIDs[file(i)][item.ID] && !next[item.ID] {
 			return fmt.Errorf("资源 %s 已关联图片或分镜，不能修改或删除 ID", item.ID)
 		}
 	}
@@ -433,36 +470,48 @@ func snapshot(i int) string { return fmt.Sprintf(".director/approved-%d.json", i
 
 func inspectLinks(r *os.Root, v *View) error {
 	v.Restore = map[string]string{}
+	v.LinkedIDs = map[string]map[string]bool{}
+	// Resolve shot tags against confirmed catalogs, not conflicting IDs in drafts.
+	referenced := map[string]bool{}
+	for _, match := range ref.FindAllStringSubmatch(v.Text[9], -1) {
+		referenced[match[1]] = true
+	}
 	for i := 3; i <= 5; i++ {
-		path := snapshot(i)
-		b, err := r.ReadFile(path)
+		linked := map[string]bool{}
+		v.LinkedIDs[file(i)] = linked
+		current := map[string]bool{}
+		for _, item := range assets(v.Text[i]) {
+			current[item.ID] = true
+			for _, path := range keys(i+3, item.ID) {
+				if v.Images[path] != "" {
+					linked[item.ID] = true
+				}
+			}
+		}
+		b, err := r.ReadFile(snapshot(i))
 		if os.IsNotExist(err) {
 			continue
 		}
 		if err != nil {
 			return err
 		}
-		if string(b) == v.Text[i] {
-			continue
-		}
-		current := map[string]bool{}
-		for _, x := range assets(v.Text[i]) {
-			current[x.ID] = true
-		}
 		for _, x := range assets(string(b)) {
-			if current[x.ID] || !validID.MatchString(x.ID) {
+			if !validID.MatchString(x.ID) {
 				continue
 			}
-			linked := v.LinkedIDs[x.ID]
+			if referenced[x.ID] {
+				linked[x.ID] = true
+			}
+			if current[x.ID] {
+				continue
+			}
 			for _, key := range keys(i+3, x.ID) {
 				if info, err := r.Stat(key); err == nil && info.Mode().IsRegular() {
-					linked = true
+					linked[x.ID] = true
 				}
 			}
-			if linked {
-				v.LinkedIDs[x.ID] = true
+			if linked[x.ID] {
 				v.Restore[file(i)] = string(b)
-
 			}
 		}
 	}

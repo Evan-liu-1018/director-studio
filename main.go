@@ -68,23 +68,37 @@ func config() (string, error) {
 	p = filepath.Join(p, "DirectorStudio")
 	return filepath.Join(p, "settings.json"), os.MkdirAll(p, 0700)
 }
+
+func newSettings() Settings {
+	steps := blank()
+	steps[6].Prompt = "请根据提取的人物描述生成人物形象图，背景为纯白色。只生成图片。"
+	steps[6].ViewsPrompt = "以对应人物形象图为唯一视觉参考，保持五官、发型、体型和服装一致，在纯白背景上从左至右排列正面、侧面、背面全身像，等高对齐。"
+	steps[7].Prompt = "请根据提供的场景描述生成图片，严格保留描述中的风格、构图和环境细节。"
+	steps[8].Prompt = "请根据道具提示词生成 3D 动漫风格的道具图，保留造型、材质和色彩，使用纯白背景。"
+	return Settings{Apps: map[string]string{}, Recent: []string{}, Defaults: steps}
+}
+
 func settings() (Settings, error) {
-	s := Settings{Apps: map[string]string{}, Recent: []string{}, Defaults: blank()}
+	var s Settings
 	p, e := config()
 	if e != nil {
 		return s, e
 	}
 	b, e := os.ReadFile(p)
 	if os.IsNotExist(e) {
-		return s, nil
+		return newSettings(), nil
 	}
 	if e != nil {
 		return s, e
 	}
-	if strings.TrimSpace(string(b)) == "null" || json.Unmarshal(b, &s) != nil || len(s.Defaults) != len(dirs) || s.Apps == nil {
+	if json.Unmarshal(b, &s) != nil || !s.valid() {
 		return Settings{}, invalidSettings
 	}
 	return s, nil
+}
+
+func (s Settings) valid() bool {
+	return len(s.Defaults) == len(dirs) && s.Apps != nil
 }
 
 var invalidSettings = errors.New("偏好配置损坏，请备份并重置偏好")
@@ -139,7 +153,7 @@ func (a *App) Configure(s Settings) error {
 	if e != nil {
 		return e
 	}
-	if len(s.Defaults) != len(dirs) || s.Apps == nil {
+	if !s.valid() {
 		return errors.New("偏好配置不完整")
 	}
 	s.Root = old.Root

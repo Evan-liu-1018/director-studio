@@ -22,6 +22,7 @@ import {
   type Shot,
   num,
   promptExamples,
+  viewsExample,
   resources,
   task,
   type Asset,
@@ -32,6 +33,7 @@ import {
 import { Dropdown } from "./Dropdown";
 import { Modal, ask } from "./Modal";
 import { Editor } from "./Editor";
+type PromptKey = "Prompt" | "ViewsPrompt";
 type Props = {
   initial: View;
   onDirty: (dirty: boolean) => void;
@@ -40,6 +42,11 @@ type Props = {
   notice: (s: string) => void;
   configurePrompt: (stage: number) => void;
 };
+function initialStage(v: View) {
+  const pending = v.Confirmed.findIndex((confirmed) => !confirmed);
+  return pending < 0 ? 9 : pending;
+}
+
 export function Studio({
   initial,
   onDirty,
@@ -49,10 +56,12 @@ export function Studio({
   configurePrompt,
 }: Props) {
   const [v, set] = useState(initial),
-    [i, select] = useState(Math.min(initial.Ready, 9));
-  const [edits, patch] = useState<{ Prompt?: string; appOverride?: string }>(
-      {},
-    ),
+    [i, select] = useState(initialStage(initial));
+  const [edits, patch] = useState<{
+      Prompt?: string;
+      ViewsPrompt?: string;
+      appOverride?: string;
+    }>({}),
     [draft, edit] = useState(v.Text[i]),
     [raw, mode] = useState(false);
   const [busy, lock] = useState(false),
@@ -63,15 +72,20 @@ export function Studio({
   const image = i >= 6 && i <= 8,
     extract = i >= 3 && i <= 5;
   const promptField = useRef<HTMLTextAreaElement>(null);
+  const viewsField = useRef<HTMLTextAreaElement>(null);
   const saved = v.Steps[i];
-  const defaultPrompt = i > 0 ? settings.Defaults[i].Prompt.trim() : "";
-  const baseline = saved.Prompt.trim() ? saved.Prompt : defaultPrompt;
+  const defaults = settings.Defaults[i];
+  const baseline = saved.Prompt.trim() ? saved.Prompt : defaults.Prompt.trim();
+  const viewsBaseline = saved.ViewsPrompt.trim()
+    ? saved.ViewsPrompt
+    : defaults.ViewsPrompt.trim();
   const savedOverride = saved.AppOverride ? saved.App : "";
   const appOverride = edits.appOverride ?? savedOverride;
   const step = {
     ...saved,
     Prompt: edits.Prompt ?? baseline,
-    App: appOverride || settings.Defaults[i].App || "Codex",
+    ViewsPrompt: edits.ViewsPrompt ?? viewsBaseline,
+    App: appOverride || defaults.App,
     AppOverride: !!appOverride,
   };
   const appPath =
@@ -89,12 +103,15 @@ export function Studio({
         : "复制完整任务并打开应用，请在新对话中粘贴。";
   const draftChanged = draft !== v.Text[i];
   const dirty =
-    step.Prompt !== baseline || appOverride !== savedOverride || draftChanged;
+    step.Prompt !== baseline ||
+    step.ViewsPrompt !== viewsBaseline ||
+    appOverride !== savedOverride ||
+    draftChanged;
   useEffect(() => {
     onDirty(dirty);
   }, [dirty, onDirty]);
   const images = image ? resources(v, i - 3) : [];
-  const skipImage = image && !images.length && i <= v.Ready;
+  const skipImage = image && !images.length && v.Unlocked[i];
   const needsPrompt = i > 0 && !skipImage && !step.Prompt.trim();
   const restore = v.Restore[v.Files[i]];
   const originalHash = useRef("");
@@ -114,6 +131,7 @@ export function Studio({
       Hash: "",
       Draft: null,
       Prompt: null,
+      ViewsPrompt: null,
       AppOverride: null,
     });
     hadDraft.current = false;
@@ -131,6 +149,7 @@ export function Studio({
         Hash: originalHash.current || v.Hashes[i],
         Draft: draftChanged ? draft : null,
         Prompt: edits.Prompt ?? null,
+        ViewsPrompt: edits.ViewsPrompt ?? null,
         AppOverride: edits.appOverride ?? null,
       }).catch(() => notice("自动保存失败，请手动保存草稿"));
     }, 2000);
@@ -149,6 +168,7 @@ export function Studio({
     }
     patch({
       Prompt: recovery.Prompt ?? undefined,
+      ViewsPrompt: recovery.ViewsPrompt ?? undefined,
       appOverride: recovery.AppOverride ?? undefined,
     });
     setRecovery(null);
@@ -190,34 +210,71 @@ export function Studio({
       return;
     edit(restore);
   }
-  const inherited =
-    !saved.Prompt.trim() && !!defaultPrompt && edits.Prompt === undefined;
-  const locked = i > v.Ready || needsPrompt;
-  function focusPrompt() {
-    promptField.current?.focus();
-    promptField.current?.scrollIntoView({ block: "nearest" });
+  const locked = !v.Unlocked[i] || needsPrompt;
+  const needsViews = i === 6 && !skipImage && !step.ViewsPrompt.trim();
+  function focusPrompt(key: PromptKey) {
+    const field = key === "Prompt" ? promptField : viewsField;
+    field.current?.focus();
+    field.current?.scrollIntoView({ block: "nearest" });
   }
-  async function applyDefaultPrompt() {
-    if (
-      !needsPrompt &&
-      step.Prompt.trim() !== defaultPrompt &&
-      !(await ask("用默认提示词替换本阶段的内容？"))
-    )
-      return;
-    patch({ ...edits, Prompt: defaultPrompt });
-    focusPrompt();
+  function promptDefault(key: PromptKey, label: string) {
+    const value = defaults[key].trim();
+    const inherited = !saved[key].trim() && !!value && edits[key] === undefined;
+    async function applyDefault() {
+      if (!value || inherited) return configurePrompt(i);
+      if (
+        step[key].trim() &&
+        step[key].trim() !== value &&
+        !(await ask("用默认提示词替换本章的" + label + "？"))
+      )
+        return;
+      patch({ ...edits, [key]: value });
+      focusPrompt(key);
+    }
+    return {
+      inherited,
+      button: (
+        <button disabled={busy} onClick={applyDefault}>
+          {inherited ? "编辑默认" : value ? "使用默认" : "设置默认"}
+        </button>
+      ),
+    };
   }
-  const defaultAction =
-    defaultPrompt && !inherited ? applyDefaultPrompt : () => configurePrompt(i);
-  const defaultButton = (
-    <button disabled={busy} onClick={defaultAction}>
-      {inherited ? "编辑默认" : defaultPrompt ? "使用默认" : "设置默认"}
-    </button>
-  );
+  const primaryLabel = i === 6 ? "人物形象图提示词" : "创作提示词";
+  function promptControls(key: PromptKey, label: string, example: string) {
+    const { inherited, button } = promptDefault(key, label);
+    const field = key === "Prompt" ? promptField : viewsField;
+    const status = skipImage
+      ? "无需填写"
+      : inherited
+        ? "沿用默认"
+        : key === "ViewsPrompt"
+          ? "生成时必填"
+          : "必填";
+    return (
+      <>
+        <div className="row">
+          <label htmlFor={"chapter-" + key}>
+            {label} · {status}
+          </label>
+          {button}
+        </div>
+        <textarea
+          id={"chapter-" + key}
+          ref={field}
+          className="prompt"
+          disabled={busy}
+          value={step[key]}
+          onChange={(e) => patch({ ...edits, [key]: e.target.value })}
+          placeholder={"例如，" + example}
+        />
+      </>
+    );
+  }
   const apps = applicationNames(settings, step.App);
   const taskText = useMemo(
     () => task(v, i, step),
-    [v, i, step.Prompt, step.App],
+    [v, i, step.Prompt, step.ViewsPrompt, step.App],
   );
   function load(next: View, j = i) {
     originalHash.current = "";
@@ -294,7 +351,7 @@ export function Studio({
       lock(false);
     }
   }
-  async function confirmShots() {
+  async function confirmExport() {
     const shots = list<Shot>(draft) ?? [];
     const missing = shots.filter(
       (shot) => typeof shot.prompt === "string" && !shot.prompt.includes("@{"),
@@ -305,21 +362,20 @@ export function Studio({
       .map((shot) => shot.id)
       .join("、");
     return ask(
-      `有 ${missing.length} 个镜头未引用资源（${ids}）。这些镜头不会导出参考图，仍要确认吗？`,
+      `有 ${missing.length} 个镜头未引用资源（${ids}）。这些镜头不会导出参考图，仍要导出吗？`,
     );
   }
   async function save(action: string, target = "") {
-    if (action === "confirm" && i === 9 && !(await confirmShots())) return;
-    const value = image && action === "confirm" ? "[]" : draft;
     const next = await api.Save(
       { Dir: v.Dir, Hashes: v.Hashes, Steps: v.Steps },
       i,
-      value,
+      draft,
       step,
       action,
     );
     await clearRecovery().catch(() => notice("内容已保存，但恢复草稿清理失败"));
-    load(next, action === "confirm" ? Math.min(i + 1, 9) : i);
+    load(next, action === "confirm" && i < 3 ? i + 1 : i);
+    if (action === "draft" && i === 9) notice("分镜已保存");
     if (action === "launch") {
       const requested = await api.Launch(
         i,
@@ -356,40 +412,58 @@ export function Studio({
     await api.Upload(p);
     load(await api.Refresh());
   }
+  async function removeImage(path: string) {
+    if (!(await ask("将这张图片移到本章历史目录？分镜中的资源引用会保留。", "移除图片"))) return;
+    await api.RemoveImage(path, v.Images[path]);
+    load(await api.Refresh());
+  }
   async function copy(t: string) {
     await api.Copy(t);
     notice("已复制到剪贴板");
   }
   async function exportFiles() {
-    const dest = await api.Export();
+    if (!(await confirmExport())) return;
+    const dest = await api.Export(v.Hashes[9]);
     notice("已导出至 " + dest);
     await api.Reveal();
   }
-  const done = Math.max(0, v.Ready - 1);
-  const missing = images.filter((a) => !v.Images[a.path]).length;
+  const done = v.Confirmed.slice(1).filter(Boolean).length;
   const allow = !busy && !locked && !conflict;
-  const canLaunch = allow && !skipImage && !restore;
-  const canSave = !busy && !conflict && dirty && (i <= v.Ready || draftChanged);
-  const canConfirm = allow && missing === 0 && !(restore && !draftChanged);
-  const canEdit = !busy && !conflict && (i <= v.Ready || draftChanged);
-  const state = conflict
-    ? "外部文件已变更"
-    : dirty
-      ? "尚未保存"
-      : i < v.Ready
-        ? "已确认"
-        : i > v.Ready
-          ? "等待前序确认"
-          : locked
-            ? "缺少提示词"
-            : draft || (image && !missing)
-              ? "待审核"
-              : "等待结果";
-  const nextLabel = skipImage
-    ? "跳过并继续"
-    : i === 9
-      ? "确认分镜"
-      : "确认并继续";
+  const canLaunch = allow && !needsViews && !skipImage && !restore;
+  const canConfirm = allow && !(restore && !draftChanged);
+  const canExport = !busy && !conflict && v.Unlocked[9] && !draftChanged && !!draft.trim();
+  const canEdit = !busy && !conflict && (v.Unlocked[i] || draftChanged);
+  const canSave = canEdit && dirty;
+  function stageStatus() {
+    if (conflict) return "外部文件已变更";
+    if (dirty) return "尚未保存";
+    if (!v.Unlocked[i]) return "等待前序确认";
+    if (i >= v.Confirmed.length) return "";
+    if (v.Confirmed[i]) return "已确认";
+    if (needsPrompt) return "缺少提示词";
+    return draft ? "待审核" : "等待结果";
+  }
+  const state = stageStatus();
+
+  function navigationItem(label: string, j: number) {
+    const preparation = j < v.Confirmed.length;
+    return (
+      <button
+        className={"nav " + (i === j ? "active" : "")}
+        key={label}
+        disabled={busy}
+        onClick={() => move(j)}
+      >
+        <span>{num(j)}</span>
+        {label}
+        <div className="spacer" />
+        {!v.Unlocked[j] && <Lock />}
+        {preparation && v.Confirmed[j] && <Check className="ok" />}
+        {preparation && v.Unlocked[j] && !v.Confirmed[j] && <div className="dot" />}
+      </button>
+    );
+  }
+  const navigation = labels.map(navigationItem);
   return (
     <main className="studio">
       <aside>
@@ -398,29 +472,15 @@ export function Studio({
           返回工作区
         </button>
         <div className="row">
-          <h4>章节进度</h4>
-          <small>{done} / 9</small>
+          <h4>章节准备</h4>
+          <small>{done} / 5</small>
         </div>
-        <progress value={done} max={9} />
-        {labels.map((x, j) => (
-          <button
-            className={"nav " + (i === j ? "active" : "")}
-            key={x}
-            disabled={busy}
-            onClick={() => move(j)}
-          >
-            <span>{num(j)}</span>
-            {x}
-            <div className="spacer" />
-            {j < v.Ready ? (
-              <Check className="ok" />
-            ) : j > v.Ready ? (
-              <Lock />
-            ) : (
-              <div className="dot" />
-            )}
-          </button>
-        ))}
+        <progress value={done} max={5} />
+        {navigation.slice(0, v.Confirmed.length)}
+        <div className="row">
+          <h4>创作工作台</h4>
+        </div>
+        {navigation.slice(v.Confirmed.length)}
         <div className="spacer" />
         <button disabled={busy} onClick={() => run(() => showHistory(false))}>
           清理历史文件
@@ -432,7 +492,7 @@ export function Studio({
       <section className="center">
         <div className="row toolbar">
           <h2>{labels[i]}</h2>
-          <small className="state">{state}</small>
+          {state && <small className="state">{state}</small>}
           <div className="spacer" />
           {extract && (
             <button
@@ -475,15 +535,15 @@ export function Studio({
             <div className="spacer">
               <h3>为「{labels[i]}」填写提示词</h3>
               <p>
-                {defaultPrompt
+                {defaults.Prompt.trim()
                   ? "已清空本章输入，可恢复默认提示词或重新填写。"
                   : "在右侧「AI 创作」填写本章要求，或到偏好设置配置默认提示词。"}
               </p>
             </div>
-            <button disabled={busy} onClick={focusPrompt}>
+            <button disabled={busy} onClick={() => focusPrompt("Prompt")}>
               填写本章
             </button>
-            {defaultButton}
+            {promptDefault("Prompt", primaryLabel).button}
           </section>
         )}
         <div className="work" key={i}>
@@ -496,58 +556,59 @@ export function Studio({
             raw={raw}
             generate={(p) => run(() => save("launch", p))}
             upload={(p) => run(() => upload(p))}
-            disabled={image ? !allow : !canEdit}
+            removeImage={(p) => run(() => removeImage(p))}
+            disabled={image ? busy || conflict || !v.Unlocked[i] : !canEdit}
+            needsPrompt={needsPrompt}
+            needsViews={needsViews}
             dirty={dirty}
             copy={copy}
           />
         </div>
-        <footer>
-          <small>{image ? "还需 " + missing + " 张图片" : v.Files[i]}</small>
-          <div className="spacer" />
-          {conflict ? (
-            <button disabled={busy} onClick={() => run(resolveConflict)}>
-              复制草稿后刷新
-            </button>
-          ) : (
-            <>
-              {!image && (
-                <button
-                  disabled={!canSave}
-                  onClick={() => run(() => save("draft"))}
-                >
+        {!image && (
+          <footer>
+            <small>{v.Files[i]}</small>
+            <div className="spacer" />
+            {conflict ? (
+              <button disabled={busy} onClick={() => run(resolveConflict)}>
+                复制草稿后刷新
+              </button>
+            ) : (
+              <>
+                <button disabled={!canSave} onClick={() => run(() => save("draft"))}>
                   <Save />
-                  保存草稿
+                  {i === 9 ? "保存分镜" : "保存草稿"}
                 </button>
-              )}
-              {i === 9 && v.Ready === 10 && !dirty ? (
-                <button
-                  className="primary"
-                  onClick={() => run(exportFiles)}
-                  disabled={busy}
-                >
-                  <Download />
-                  导出分镜包
-                </button>
-              ) : (
-                <button
-                  className="primary"
-                  disabled={!canConfirm}
-                  onClick={() => run(() => save("confirm"))}
-                >
-                  {nextLabel}
-                  <ChevronRight />
-                </button>
-              )}
-            </>
-          )}
-        </footer>
+                {i === 9 ? (
+                  <button
+                    className="primary"
+                    onClick={() => run(exportFiles)}
+                    disabled={!canExport}
+                    title={draftChanged ? "请先保存分镜" : undefined}
+                  >
+                    <Download />
+                    导出分镜包
+                  </button>
+                ) : (
+                  <button
+                    className="primary"
+                    disabled={!canConfirm}
+                    onClick={() => run(() => save("confirm"))}
+                  >
+                    {extract ? "确认清单" : "确认并继续"}
+                    {!extract && <ChevronRight />}
+                  </button>
+                )}
+              </>
+            )}
+          </footer>
+        )}
       </section>
       <aside className="inspector">
         {i === 0 ? (
           <>
             <Clapperboard />
             <h3>章节原文</h3>
-            <p>原文修改后需要重新确认下游结果。文件保留在当前章节目录内。</p>
+            <p>原文修改后需重新确认改文、剧本和三份清单。已有文件会保留。</p>
           </>
         ) : (
           <>
@@ -574,22 +635,19 @@ export function Studio({
               onChange={(appOverride) => patch({ ...edits, appOverride })}
             />
             <small>{launchHint}</small>
-            <div className="row">
-              <label htmlFor="chapter-prompt">
-                创作提示词 ·{" "}
-                {skipImage ? "无需填写" : inherited ? "沿用默认" : "必填"}
-              </label>
-              {defaultButton}
-            </div>
-            <textarea
-              id="chapter-prompt"
-              ref={promptField}
-              className="prompt"
-              disabled={busy}
-              value={step.Prompt}
-              onChange={(e) => patch({ ...edits, Prompt: e.target.value })}
-              placeholder={"例如，" + promptExamples[i]}
-            />
+            {i === 8 && (
+              <small>自动附上「05 道具提取」中的 3D 动漫绘图提示词。</small>
+            )}
+            {i === 7 && <small>自动附上「04 场景提取」中的场景描述。</small>}
+            {promptControls("Prompt", primaryLabel, promptExamples[i])}
+            {i === 6 &&
+              promptControls("ViewsPrompt", "三视图提示词", viewsExample)}
+            {i === 6 && !skipImage && (
+              <small>
+                单独生成三视图需先有对应形象图。批量生成会先制作形象图，再制作三视图。
+                {needsViews && "请填写三视图提示词后再生成三视图或批量执行。"}
+              </small>
+            )}
             <button
               disabled={busy || conflict || draftChanged}
               onClick={() => run(() => save("config"))}
@@ -599,10 +657,13 @@ export function Studio({
             </button>
             <label>任务与输出</label>
             <small>
-              {image ? v.Files[i].split("/")[0] + "/ · PNG" : v.Files[i]}
+              {image ? v.Files[i] + " · PNG" : v.Files[i]}
             </small>
             <div className="line">
-              <button onClick={() => peek(true)}>
+              <button
+                disabled={i === 6 && (needsPrompt || needsViews || skipImage)}
+                onClick={() => peek(true)}
+              >
                 <Eye />
                 预览任务
               </button>
@@ -644,7 +705,7 @@ export function Studio({
         >
           <p>
             共 {history.Count} 个文件，约 {(history.Bytes / 1048576).toFixed(2)}{" "}
-            MB。清理旧版本备份，保留当前文件、恢复草稿、资源清单和导出结果。
+            MB。清理编辑备份，保留当前文件、恢复草稿、资源清单和导出结果。
           </p>
           <label className="line trash-option">
             <input

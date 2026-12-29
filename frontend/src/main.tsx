@@ -28,6 +28,7 @@ import {
   labels,
   num,
   promptExamples,
+  viewsExample,
   type Settings,
   type View,
   type Workspace,
@@ -185,14 +186,32 @@ function Config({
           onChange={(app) => patch("App", app)}
         />
       </div>
+      {index === 6 && (
+        <label htmlFor="default-prompt">人物形象图提示词</label>
+      )}
       <textarea
+        id="default-prompt"
         autoFocus={initialStage > 0}
-        aria-label={labels[index] + "默认提示词"}
+        aria-label={
+          index === 6 ? "人物形象图提示词" : labels[index] + "默认提示词"
+        }
         rows={5}
         placeholder={"例如，" + promptExamples[index]}
         value={step.Prompt}
         onChange={(e) => patch("Prompt", e.target.value)}
       />
+      {index === 6 && (
+        <>
+          <label htmlFor="default-views">三视图提示词</label>
+          <textarea
+            id="default-views"
+            rows={5}
+            placeholder={"例如，" + viewsExample}
+            value={step.ViewsPrompt}
+            onChange={(e) => patch("ViewsPrompt", e.target.value)}
+          />
+        </>
+      )}
       <small>
         保存后，未单独指定软件的阶段会立即跟随默认软件。本章提示词为空时沿用默认值，保存或执行阶段后固定。
       </small>
@@ -243,7 +262,10 @@ function App() {
     spaces.find((w) => w.Name === recent[0]?.space) ??
     spaces[0];
   const missing =
-    s?.Defaults.findIndex((step, i) => i > 0 && !step.Prompt.trim()) ?? -1;
+    s?.Defaults.findIndex(
+      (step, i) =>
+        i > 0 && (!step.Prompt.trim() || (i === 6 && !step.ViewsPrompt.trim())),
+    ) ?? -1;
   const modal = !!(naming || removing || config !== null);
   async function reload() {
     setLoading(true);

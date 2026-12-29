@@ -83,10 +83,10 @@ func chapterNumber(name string) int {
 	return int(n)
 }
 
-// The marker was empty in earlier versions. Keep the high-water mark when a number leaves the list.
+// Retain the highest chapter number after renaming or deleting a chapter.
 func lastNumber(base string) (int, error) {
 	b, err := os.ReadFile(filepath.Join(base, marker))
-	if err != nil || len(b) == 0 {
+	if err != nil {
 		return 0, err
 	}
 	return chapterNumber(string(b)), nil

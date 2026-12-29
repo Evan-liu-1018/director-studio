@@ -16,6 +16,7 @@ type Recovery struct {
 	Hash        string
 	Draft       *string
 	Prompt      *string
+	ViewsPrompt *string
 	AppOverride *string
 }
 

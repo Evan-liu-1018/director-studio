@@ -32,7 +32,47 @@ func (a *App) Reveal() error {
 	}
 	return start("explorer.exe", a.dir)
 }
-func (a *App) Copy(text string) error { return wr.ClipboardSetText(a.ctx, text) }
+
+func (a *App) Copy(text string) error {
+	if runtime.GOOS != "darwin" {
+		return wr.ClipboardSetText(a.ctx, text)
+	}
+
+	// Finder launches may lack the UTF-8 locale used by pbcopy and pbpaste.
+	env := append(os.Environ(), "LC_ALL=en_US.UTF-8")
+	write := exec.Command("/usr/bin/pbcopy")
+	write.Env = env
+	write.Stdin = strings.NewReader(text)
+	if err := write.Run(); err != nil {
+		return fmt.Errorf("写入剪贴板失败：%w", err)
+	}
+	read := exec.Command("/usr/bin/pbpaste")
+	read.Env = env
+	copied, err := read.Output()
+	if err != nil {
+		return fmt.Errorf("无法确认剪贴板内容：%w", err)
+	}
+	if string(copied) != text {
+		return errors.New("剪贴板内容与复制的文字不一致，请重试")
+	}
+	return nil
+}
+
+func validateLaunchPrompt(v View, i int, target string) error {
+	step := v.Steps[i]
+	views := i == 6 && strings.HasSuffix(target, "-views.png")
+	if !views && strings.TrimSpace(step.Prompt) == "" {
+		return errors.New("请先填写创作提示词")
+	}
+	if i == 6 && (views || target == "") && strings.TrimSpace(step.ViewsPrompt) == "" {
+		return errors.New("请先填写三视图提示词")
+	}
+	if views && v.Images[strings.TrimSuffix(target, "-views.png")+".png"] == "" {
+		return errors.New("请先生成或导入该人物的形象图")
+	}
+	return nil
+}
+
 func (a *App) Launch(i int, task, version, targetImage string) (bool, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -45,8 +85,11 @@ func (a *App) Launch(i int, task, version, targetImage string) (bool, error) {
 	if e != nil {
 		return false, e
 	}
-	if i < 1 || i > 9 || i > v.Ready || v.Steps[i].Prompt == "" || v.Hashes[i] != version {
+	if i < 1 || i > 9 || !v.Unlocked[i] || v.Hashes[i] != version {
 		return false, errors.New("阶段尚未解锁或已变化，请刷新后重试")
+	}
+	if err := validateLaunchPrompt(v, i, targetImage); err != nil {
+		return false, err
 	}
 	if v.Restore[file(i)] != "" {
 		return false, errors.New("请先恢复已关联的资源 ID")
@@ -70,8 +113,7 @@ func (a *App) Launch(i int, task, version, targetImage string) (bool, error) {
 		if targetImage != "" {
 			name += "-" + filepath.Base(targetImage)
 		}
-	}
-	if e = archive(r, file(i)); e != nil {
+	} else if e = archive(r, file(i)); e != nil {
 		return false, e
 	}
 	path := fmt.Sprintf(".director/tasks/%s-%d.md", name, time.Now().UnixNano())
