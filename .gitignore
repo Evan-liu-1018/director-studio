@@ -4,3 +4,4 @@
 !/frontend/dist/placeholder
 /frontend/wailsjs/
 .DS_Store
+/frontend/package.json.md5

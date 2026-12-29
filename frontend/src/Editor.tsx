@@ -12,6 +12,7 @@ import {
 } from "./model";
 import { Modal } from "./Modal";
 type Props = {
+  app: string;
   v: View;
   i: number;
   draft: string;
@@ -270,7 +271,7 @@ export function Editor(props: Props) {
                 disabled={disabled || dirty}
                 onClick={() => props.generate(x.path)}
               >
-                在 {v.Steps[i].App} 中生成此图
+                在 {props.app} 中生成此图
               </button>
             </div>
           ))}
@@ -303,6 +304,10 @@ export function Editor(props: Props) {
       </section>
     );
   if (i === 9) return <ShotList {...props} />;
+  const savedAssets = list<Asset>(v.Text[i]) ?? [];
+  const linked = (id: string) =>
+    v.LinkedIDs[id] === true && savedAssets.some((asset) => asset.id === id);
+  const lockedMessage = "已关联图片或分镜，不能修改或删除 ID";
   function change(k: number, changes: Partial<Asset>) {
     edit(
       JSON.stringify(
@@ -349,35 +354,45 @@ export function Editor(props: Props) {
         </div>
       )}
       <div className="grid">
-        {arr.map((x, k) => (
-          <div key={k} className="card">
-            <div className="line">
+        {arr.map((x, k) => {
+          const locked =
+            linked(x.id) && arr.findIndex((a) => a.id === x.id) === k;
+          return (
+            <div key={k} className="card">
+              <div className="line">
+                <input
+                  disabled={disabled}
+                  value={x.name}
+                  placeholder="名称"
+                  onChange={(e) => change(k, { name: e.target.value })}
+                />
+                <button
+                  title={locked ? lockedMessage : "删除资源"}
+                  disabled={disabled || locked}
+                  onClick={() => remove(k)}
+                >
+                  <Trash2 />
+                </button>
+              </div>
               <input
                 disabled={disabled}
-                value={x.name}
-                placeholder="名称"
-                onChange={(e) => change(k, { name: e.target.value })}
+                value={x.id}
+                aria-label="ID"
+                readOnly={locked}
+                title={locked ? lockedMessage : undefined}
+                onChange={(e) => change(k, { id: e.target.value })}
               />
-              <button disabled={disabled} onClick={() => remove(k)}>
-                <Trash2 />
-              </button>
+              <textarea
+                disabled={disabled}
+                rows={6}
+                value={x.description}
+                placeholder="外观与设定"
+                onChange={(e) => change(k, { description: e.target.value })}
+              />
+              {x.origin && <small>来自 {x.origin}</small>}
             </div>
-            <input
-              disabled={disabled}
-              value={x.id}
-              aria-label="ID"
-              onChange={(e) => change(k, { id: e.target.value })}
-            />
-            <textarea
-              disabled={disabled}
-              rows={6}
-              value={x.description}
-              placeholder="外观与设定"
-              onChange={(e) => change(k, { description: e.target.value })}
-            />
-            {x.origin && <small>来自 {x.origin}</small>}
-          </div>
-        ))}
+          );
+        })}
       </div>
     </>
   );

@@ -70,8 +70,7 @@ svg {
 }
 button,
 input,
-textarea,
-select {
+textarea {
   font: inherit;
   color: inherit;
   border: 1px solid var(--line);
@@ -80,8 +79,7 @@ select {
   outline: none;
 }
 input,
-textarea,
-select {
+textarea {
   width: 100%;
   min-width: 0;
   padding: 10px 12px;
@@ -166,7 +164,7 @@ header {
   margin-right: 4px;
 }
 header button,
-aside button:not(.primary) {
+aside button:not(.primary, .dropdown) {
   border-color: transparent;
   background: transparent;
 }
@@ -257,12 +255,6 @@ aside button:not(.primary) {
   padding-top: 15px;
   border-top: 1px solid #333544;
 }
-.path {
-  max-width: 75%;
-  background: transparent;
-}
-.path span,
-.entry small,
 .dir,
 header b {
   white-space: nowrap;
@@ -271,6 +263,38 @@ header b {
 }
 .recent {
   margin: 34px 0 13px;
+}
+.recent-item {
+  margin-bottom: 8px;
+}
+.recent-item .entry {
+  min-width: 0;
+  margin: 0;
+  flex: 1;
+}
+.recent-item b {
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.remove-recent {
+  padding: 12px;
+  color: var(--muted);
+}
+.remove-recent:hover:enabled,
+.trash-confirm,
+.trash-confirm:hover:enabled {
+  color: #ffb4bc;
+  border-color: #824351;
+  background: #40242f;
+}
+.trash-warning {
+  color: #ffb4bc;
+}
+.trash-option input {
+  width: 16px;
+  height: 16px;
+  accent-color: #d65569;
 }
 .entry {
   width: 100%;
@@ -525,7 +549,11 @@ footer {
   margin-top: 10px;
   color: var(--accent);
 }
-pre {
+.modal > pre {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-family: inherit;
@@ -543,4 +571,233 @@ pre {
   border: 1px solid #655990;
   box-shadow: 0 18px 55px #0008;
   z-index: 6;
+}
+
+button.dropdown {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  justify-content: space-between;
+  background: #111219;
+  font: inherit;
+  color: inherit;
+}
+.dropdown > span,
+.dropdown-option > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dropdown > svg {
+  color: var(--muted);
+}
+.dropdown[data-state="open"] {
+  border-color: #9785ff;
+  box-shadow: 0 0 0 3px #917cff20;
+}
+.dropdown[data-state="open"] > svg {
+  transform: rotate(180deg);
+  color: var(--accent);
+}
+.dropdown-menu {
+  z-index: 10;
+  width: var(--radix-select-trigger-width);
+  max-height: var(--radix-select-content-available-height);
+  overflow: hidden;
+  padding: 5px;
+  background: #1d1e29;
+  border: 1px solid #393b4e;
+  border-radius: 12px;
+  box-shadow: 0 14px 38px #0008;
+}
+.dropdown-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 37px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  outline: none;
+  cursor: pointer;
+  user-select: none;
+  color: #d8daea;
+}
+.dropdown-option + .dropdown-option {
+  margin-top: 4px;
+}
+.dropdown-option[data-state="checked"] {
+  background: #332c50;
+  color: #c5baff;
+}
+.dropdown-option[data-highlighted] {
+  background: #38394f;
+  color: white;
+}
+.dropdown-option svg {
+  display: block;
+  color: var(--accent);
+}
+
+.prompt-guide {
+  padding: 15px 16px;
+  border-radius: 14px;
+  border: 1px solid #453c6b;
+  background: linear-gradient(110deg, #27213f, #191a26);
+}
+.home .prompt-guide {
+  margin-bottom: 16px;
+}
+.center .prompt-guide {
+  margin: 16px 20px 0;
+  flex-wrap: wrap;
+}
+.prompt-guide .spacer {
+  flex: 1 1 210px;
+}
+.prompt-guide > svg,
+.guide-count {
+  color: var(--accent);
+}
+.prompt-guide h3 {
+  font-size: 14px;
+}
+.prompt-guide p {
+  font-size: 13px;
+  color: #bdbad1;
+  margin-top: 3px;
+  line-height: 1.55;
+}
+.prompt-guide button:last-child {
+  background: #42366f;
+  color: #efeaff;
+  border-color: #67569c;
+}
+.inspector .prompt:placeholder-shown {
+  border-color: #7764b8;
+}
+
+.library {
+  display: flex;
+  overflow: hidden;
+}
+.library aside {
+  width: clamp(222px, 20vw, 290px);
+  flex: none;
+  padding: 18px 14px;
+  gap: 6px;
+}
+.library aside button {
+  min-width: 0;
+  padding: 11px 12px;
+  gap: 10px;
+}
+.library aside .row button,
+.shortcut button:last-child,
+.book-title button {
+  padding: 7px;
+}
+.library aside span,
+.library aside small,
+.book-title h1 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+.library aside span,
+.shortcut button:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.library aside small {
+  display: block;
+  margin-top: 2px;
+}
+.library aside > small {
+  white-space: normal;
+  margin: 4px 10px;
+}
+.library aside h4 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.library aside .shortcut {
+  flex: none;
+  gap: 2px;
+}
+.library aside .root-picker {
+  border-top: 1px solid var(--line);
+}
+.shelf {
+  min-width: 0;
+  overflow: auto;
+  flex: 1;
+}
+.shelf .wrap {
+  width: min(840px, 90%);
+  padding-top: clamp(24px, 5vh, 60px);
+}
+.shelf .hero {
+  min-height: 100%;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  margin: 0;
+}
+.shelf .hero button {
+  margin-top: 26px;
+}
+.book-title {
+  margin-bottom: 20px;
+}
+.book-title h1 {
+  font-size: 28px;
+}
+.book-title button,
+.recent-item > button:not(.entry):not(:hover) {
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+}
+.shelf .composer .line {
+  flex: 1;
+  width: auto;
+}
+.shelf .composer small {
+  white-space: nowrap;
+  margin-right: 10px;
+}
+.shelf .entry b {
+  max-width: 80%;
+}
+.folder-form {
+  display: grid;
+  gap: 16px;
+}
+.folder-form button {
+  justify-self: end;
+}
+
+.confirmation {
+  width: 100vw;
+  height: 100vh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+}
+.confirmation::backdrop {
+  background: transparent;
+}
+.confirmation .modal {
+  width: min(460px, 90vw);
+}
+.modal p,
+.modal small {
+  overflow-wrap: anywhere;
 }
