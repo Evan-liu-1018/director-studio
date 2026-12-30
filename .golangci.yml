@@ -1,0 +1,28 @@
+version: "2"
+
+run:
+  timeout: 3m
+  tests: true
+
+linters:
+  default: none
+  enable:
+    - errcheck
+    - govet
+    - ineffassign
+    - misspell
+    - staticcheck
+    - unused
+  exclusions:
+    # 前端依赖里带有 Go 源码（如 frontend/node_modules/flatted），构建产物也不参与 lint。
+    paths:
+      - ^frontend/
+      - ^build/
+
+formatters:
+  enable:
+    - gofmt
+  exclusions:
+    paths:
+      - ^frontend/
+      - ^build/

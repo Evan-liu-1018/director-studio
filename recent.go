@@ -45,7 +45,7 @@ func validateTrashTarget(path string) error {
 	if err != nil {
 		return invalid
 	}
-	defer r.Close()
+	defer closeQuietly(r)
 	for _, name := range []string{".director", manifest, file(0)} {
 		entry, err := r.Lstat(name)
 		if err != nil || entry.Mode()&os.ModeSymlink != 0 || (name != ".director" && !entry.Mode().IsRegular()) {

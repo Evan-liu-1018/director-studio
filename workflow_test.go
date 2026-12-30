@@ -28,7 +28,7 @@ func TestExternalEditInvalidatesDependentSteps(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	defer r.Close()
+	defer closeQuietly(r)
 	for _, p := range []string{".director/history", dirs[0], dirs[1], dirs[2]} {
 		if e = r.MkdirAll(p, 0755); e != nil {
 			t.Fatal(e)
@@ -81,7 +81,7 @@ func TestStageDefaultsAndOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer r.Close()
+	defer closeQuietly(r)
 	if err = r.Mkdir(".director", 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestTrashRequiresWorkspaceManifest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer r.Close()
+	defer closeQuietly(r)
 	if err := r.Mkdir(".director", 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestExternalCatalogCannotDropReferencedIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer r.Close()
+	defer closeQuietly(r)
 	if err = r.Mkdir(".director", 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +176,7 @@ func TestDuplicateDraftDoesNotInheritAssetLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer r.Close()
+	defer closeQuietly(r)
 	if err := r.Mkdir(".director", 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +298,7 @@ func TestIndependentAssetBranches(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = png.Encode(f, image.NewRGBA(image.Rect(0, 0, 1, 1)))
-	f.Close()
+	_ = f.Close()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,7 +335,7 @@ func TestLegacyChapterRecoveryAndCatalogOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer r.Close()
+	defer closeQuietly(r)
 	const scene = `[{"id":"hall","name":"Hall","description":"Large"}]`
 	const shots = `[{"id":"shot","seconds":1,"frame":"Wide","prompt":"Pan @{hall}"}]`
 	for i, text := range []string{"Source", "Rewrite", "Script", "[]", scene, "[]"} {
@@ -537,7 +537,7 @@ func TestLaunchBlocksCatalogAwaitingRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer r.Close()
+	defer closeQuietly(r)
 	const hero = `[{"id":"hero","name":"Hero","description":"Blue"}]`
 	const shots = `[{"id":"shot","seconds":1,"frame":"Wide","prompt":"Pan @{hero}"}]`
 	for i, text := range []string{"Source", "Rewrite", "Script", hero, "[]", "[]"} {

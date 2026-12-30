@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -56,13 +57,21 @@ type View struct {
 	Recovery            *Recovery
 }
 
+// closeQuietly releases a directory or file handle whose Close error cannot change the outcome:
+// reads have already returned their data and writes go through write, which syncs and closes the
+// file before renaming. Releasing the descriptor is all that is left, so the error is dropped.
+func closeQuietly(c io.Closer) {
+	_ = c.Close()
+}
+
 func write(r *os.Root, path string, b []byte) error {
 	temp := fmt.Sprintf("%s.%d.tmp", path, time.Now().UnixNano())
 	f, e := r.OpenFile(temp, os.O_WRONLY|os.O_EXCL|os.O_CREATE, 0600)
 	if e != nil {
 		return e
 	}
-	defer r.Remove(temp)
+	// Best-effort cleanup: the temporary file is gone on success and the caller gets the real error.
+	defer func() { _ = r.Remove(temp) }()
 	_, e = f.Write(b)
 	if e == nil {
 		e = f.Sync()
@@ -114,7 +123,8 @@ func read(r *os.Root) (View, error) {
 				if err == nil && info.Mode().IsRegular() {
 					stamp := fmt.Sprint(info.ModTime().UnixNano(), info.Size())
 					v.Images[key] = stamp
-					fmt.Fprint(h, key, stamp)
+					// hash.Hash never fails, so the digest cannot depend on the write result.
+					_, _ = fmt.Fprint(h, key, stamp)
 				}
 			}
 		}
@@ -201,12 +211,13 @@ func createChapter(path, source string, defaults []Step) error {
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(temp)
+	// Best-effort cleanup: on success the directory was already renamed away.
+	defer func() { _ = os.RemoveAll(temp) }()
 	r, err := os.OpenRoot(temp)
 	if err != nil {
 		return err
 	}
-	defer r.Close()
+	defer closeQuietly(r)
 	for _, d := range append([]string{".director", ".director/tasks", ".director/history"}, dirs...) {
 		if err = r.Mkdir(d, 0755); err != nil {
 			return err
@@ -287,7 +298,7 @@ func (a *App) Open(root, space, name, source string) (View, error) {
 	if e != nil {
 		return v, e
 	}
-	defer r.Close()
+	defer closeQuietly(r)
 	v, e = openChapter(r)
 	if e != nil {
 		return v, e
@@ -317,7 +328,7 @@ func (a *App) Refresh() (View, error) {
 	if e != nil {
 		return View{}, e
 	}
-	defer r.Close()
+	defer closeQuietly(r)
 	return read(r)
 }
 func archive(r *os.Root, path string) error {
@@ -337,7 +348,7 @@ func (a *App) Save(old View, i int, content string, step Step, action string) (V
 	if e != nil {
 		return View{}, e
 	}
-	defer r.Close()
+	defer closeQuietly(r)
 	v, e := read(r)
 	if e != nil {
 		return v, e

@@ -101,7 +101,7 @@ func rememberNumber(path string) error {
 	if err != nil {
 		return err
 	}
-	defer r.Close()
+	defer closeQuietly(r)
 	return write(r, marker, []byte(name))
 }
 
@@ -185,7 +185,8 @@ func (a *App) NameFolder(root, space, chapter, name string) error {
 			return err
 		}
 		if err = os.WriteFile(filepath.Join(path, marker), nil, 0600); err != nil {
-			os.Remove(path)
+			// Best-effort rollback: the write error is what the caller needs to see.
+			_ = os.Remove(path)
 			return err
 		}
 		return nil
@@ -223,7 +224,7 @@ func (a *App) NameFolder(root, space, chapter, name string) error {
 				v.Name = name
 				e = put(r, manifest, v.Project)
 			}
-			r.Close()
+			closeQuietly(r)
 		}
 		if e != nil {
 			return errors.Join(e, os.Rename(dest, old))

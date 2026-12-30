@@ -30,7 +30,7 @@ func (a *App) UpdateRecovery(dir string, draft Recovery) error {
 	if err != nil {
 		return err
 	}
-	defer r.Close()
+	defer closeQuietly(r)
 	if draft.Stage == -1 {
 		err = r.Remove(recoveryFile)
 		if os.IsNotExist(err) {
@@ -63,7 +63,7 @@ func (a *App) ChapterHistory(dir string, clear bool, includeTasks bool) (History
 	if err != nil {
 		return result, err
 	}
-	defer r.Close()
+	defer closeQuietly(r)
 	for _, folder := range []string{".director/history", ".director/tasks"} {
 		pattern := backupName
 		if strings.HasSuffix(folder, "tasks") {
@@ -81,7 +81,7 @@ func (a *App) ChapterHistory(dir string, clear bool, includeTasks bool) (History
 			return result, err
 		}
 		entries, err := f.ReadDir(-1)
-		f.Close()
+		_ = f.Close()
 		if err != nil {
 			return result, err
 		}

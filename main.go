@@ -102,7 +102,7 @@ func settings() (Settings, error) {
 		return s, e
 	}
 	if json.Unmarshal(b, &s) != nil || !s.valid() {
-		return Settings{}, invalidSettings
+		return Settings{}, errInvalidSettings
 	}
 	return s, nil
 }
@@ -111,12 +111,12 @@ func (s Settings) valid() bool {
 	return len(s.Defaults) == len(dirs) && s.Apps != nil
 }
 
-var invalidSettings = errors.New("偏好配置损坏，请备份并重置偏好")
+var errInvalidSettings = errors.New("偏好配置损坏，请备份并重置偏好")
 
 func (a *App) ResetBrokenSettings() error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if _, err := settings(); !errors.Is(err, invalidSettings) || a.dir != "" {
+	if _, err := settings(); !errors.Is(err, errInvalidSettings) || a.dir != "" {
 		return errors.New("当前配置无法重置，请重试")
 	}
 	p, err := config()
@@ -190,7 +190,7 @@ func (a *App) CloseProject() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.watch != nil {
-		a.watch.Close()
+		_ = a.watch.Close()
 		a.watch = nil
 	}
 	a.dir = ""
@@ -201,20 +201,20 @@ func (a *App) monitor(p string) error {
 		return e
 	}
 	if e = w.Add(p); e != nil {
-		w.Close()
+		_ = w.Close()
 		return e
 	}
 	for _, dir := range dirs {
 		path := filepath.Join(p, dir)
 		if directory(path) {
 			if e = w.Add(path); e != nil {
-				w.Close()
+				_ = w.Close()
 				return e
 			}
 		}
 	}
 	if a.watch != nil {
-		a.watch.Close()
+		_ = a.watch.Close()
 	}
 	a.watch = w
 	a.dir = p

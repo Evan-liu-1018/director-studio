@@ -182,7 +182,7 @@ func (a *App) Export(version string) (string, error) {
 	if e != nil {
 		return "", e
 	}
-	defer r.Close()
+	defer closeQuietly(r)
 	v, e := read(r)
 	if e != nil {
 		return "", e
@@ -206,7 +206,8 @@ func (a *App) Export(version string) (string, error) {
 	if e = r.Mkdir(dest, 0755); e != nil {
 		return "", e
 	}
-	defer r.RemoveAll(dest)
+	// Best-effort cleanup: after the rename the partial directory no longer exists.
+	defer func() { _ = r.RemoveAll(dest) }()
 	lookup := available(v)
 	verified := map[string]string{}
 	for j, x := range shots {
@@ -284,7 +285,7 @@ func (a *App) Preview(path string, large bool) (string, error) {
 	if e != nil {
 		return "", e
 	}
-	defer r.Close()
+	defer closeQuietly(r)
 	if !strings.HasSuffix(path, ".png") {
 		return "", errors.New("仅支持预览 PNG 图片")
 	}
@@ -292,7 +293,7 @@ func (a *App) Preview(path string, large bool) (string, error) {
 	if e != nil {
 		return "", e
 	}
-	defer f.Close()
+	defer closeQuietly(f)
 	img, e := decodeImage(f, true)
 	if e != nil {
 		return "", e
@@ -320,7 +321,7 @@ func (a *App) Upload(path string) error {
 	if e != nil {
 		return e
 	}
-	defer f.Close()
+	defer closeQuietly(f)
 	img, e := decodeImage(f, false)
 	if e != nil {
 		return e
@@ -335,7 +336,7 @@ func (a *App) Upload(path string) error {
 	if e != nil {
 		return e
 	}
-	defer r.Close()
+	defer closeQuietly(r)
 	v, e := read(r)
 	if e != nil {
 		return e
@@ -359,7 +360,7 @@ func (a *App) RemoveImage(path, stamp string) error {
 	if err != nil {
 		return err
 	}
-	defer r.Close()
+	defer closeQuietly(r)
 	v, err := read(r)
 	if err != nil {
 		return err
@@ -383,7 +384,7 @@ func (a *App) Catalog(dir string, i int) ([]Asset, error) {
 	if e != nil {
 		return nil, e
 	}
-	defer r.Close()
+	defer closeQuietly(r)
 	v, e := read(r)
 	if e != nil {
 		return nil, e
@@ -400,12 +401,12 @@ func (a *App) ImportAsset(dir string, i int, id, hash string) error {
 	if e != nil {
 		return e
 	}
-	defer src.Close()
+	defer closeQuietly(src)
 	dst, e := os.OpenRoot(a.dir)
 	if e != nil {
 		return e
 	}
-	defer dst.Close()
+	defer closeQuietly(dst)
 	v, e := read(dst)
 	if e != nil {
 		return e

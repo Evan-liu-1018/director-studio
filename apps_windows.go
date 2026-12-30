@@ -14,7 +14,7 @@ func protocolApp(scheme string) string {
 	if err != nil {
 		return ""
 	}
-	defer key.Close()
+	defer closeQuietly(key)
 	command, kind, err := key.GetStringValue("")
 	if err != nil {
 		return ""

@@ -18,7 +18,8 @@ func start(path string, args ...string) error {
 	if e := c.Start(); e != nil {
 		return e
 	}
-	go c.Wait()
+	// Reap the child so it never lingers as a zombie; the app has nothing to do with its exit status.
+	go func() { _ = c.Wait() }()
 	return nil
 }
 func (a *App) Reveal() error {
@@ -141,7 +142,7 @@ func (a *App) prepareLaunch(i int, task, version, targetImage string) (app, path
 	if e != nil {
 		return "", "", e
 	}
-	defer r.Close()
+	defer closeQuietly(r)
 	v, e := read(r)
 	if e != nil {
 		return "", "", e
