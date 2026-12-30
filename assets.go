@@ -14,6 +14,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -36,6 +37,7 @@ var validID = regexp.MustCompile("^[a-z][a-z0-9-]{0,47}$")
 var reserved = regexp.MustCompile("^(con|prn|aux|nul|com[0-9]|lpt[0-9])$")
 var decoders = make(chan struct{}, 2)
 var ref = regexp.MustCompile(`@\{([a-z][a-z0-9-]*)(:views)?\}`)
+var numbered = regexp.MustCompile(`@图片(\d+)`)
 
 // usableID keeps image lookup and reference resolution on the same ID rules as validation.
 func usableID(id string) bool {
@@ -81,8 +83,58 @@ func available(v View) map[string]string {
 	}
 	return m
 }
-func references(s string, lookup map[string]string) (string, []string, error) {
-	var paths []string
+func assetNames(v View) map[string]string {
+	m := map[string]string{}
+	for i := 3; i <= 5; i++ {
+		for _, item := range assets(v.Text[i]) {
+			if !usableID(item.ID) {
+				continue
+			}
+			m["@{"+item.ID+"}"] = item.Name
+			if i == 3 {
+				m["@{"+item.ID+":views}"] = item.Name + " · 三视图"
+			}
+		}
+	}
+	return m
+}
+
+// labelReferences appends each resource name to the numbered references on the
+// "资源引用" line only, matching the names shown in the shot editor.
+// Keep in sync with formatPrompt in frontend/src/model.ts.
+func labelReferences(prompt string, names []string) string {
+	lines := strings.Split(prompt, "\n")
+	for i, line := range lines {
+		if !strings.Contains(line, "资源引用") {
+			continue
+		}
+		matches := numbered.FindAllStringSubmatchIndex(line, -1)
+		var b strings.Builder
+		last := 0
+		for _, m := range matches {
+			start, end := m[0], m[1]
+			token := line[start:end]
+			b.WriteString(line[last:start])
+			last = end
+			n, err := strconv.Atoi(token[len("@图片"):])
+			if err != nil || n < 1 || n > len(names) || names[n-1] == "" {
+				b.WriteString(token)
+				continue
+			}
+			b.WriteString(token)
+			// Already labelled text must not grow a second name.
+			if !strings.HasPrefix(line[end:], "：") && !strings.HasPrefix(line[end:], ":") {
+				b.WriteString("：" + names[n-1])
+			}
+		}
+		b.WriteString(line[last:])
+		lines[i] = b.String()
+	}
+	return strings.Join(lines, "\n")
+}
+
+func references(s string, lookup, names map[string]string) (string, []string, error) {
+	var paths, labels []string
 	indices := map[string]int{}
 	var err error
 	prompt := ref.ReplaceAllStringFunc(s, func(token string) string {
@@ -93,6 +145,7 @@ func references(s string, lookup map[string]string) (string, []string, error) {
 		}
 		if indices[path] == 0 {
 			paths = append(paths, path)
+			labels = append(labels, names[token])
 			indices[path] = len(paths)
 		}
 		return fmt.Sprintf("@图片%d", indices[path])
@@ -100,7 +153,7 @@ func references(s string, lookup map[string]string) (string, []string, error) {
 	if strings.Contains(prompt, "@{") {
 		err = errors.New("资源标签格式错误或资源不存在")
 	}
-	return prompt, paths, err
+	return labelReferences(prompt, labels), paths, err
 }
 func validateImagePrompts(i int, text string, list []Asset) error {
 	if list == nil {
@@ -160,6 +213,7 @@ func validate(v View, i int, text string) error {
 		return validateImagePrompts(i, text, list)
 	}
 	lookup := available(v)
+	names := assetNames(v)
 	var list []Shot
 	if json.Unmarshal([]byte(text), &list) != nil || len(list) == 0 {
 		return errors.New("请至少填写一个镜头，并检查分镜 JSON 格式")
@@ -169,7 +223,7 @@ func validate(v View, i int, text string) error {
 			return fmt.Errorf("镜头 ID、时长或内容无效：%s", x.ID)
 		}
 		ids[x.ID] = true
-		if _, _, e := references(x.Prompt, lookup); e != nil {
+		if _, _, e := references(x.Prompt, lookup, names); e != nil {
 			return e
 		}
 	}
@@ -209,13 +263,14 @@ func (a *App) Export(version string) (string, error) {
 	// Best-effort cleanup: after the rename the partial directory no longer exists.
 	defer func() { _ = r.RemoveAll(dest) }()
 	lookup := available(v)
+	names := assetNames(v)
 	verified := map[string]string{}
 	for j, x := range shots {
 		d := fmt.Sprintf("%s/%03d", dest, j+1)
 		if e = r.Mkdir(d, 0755); e != nil {
 			return "", e
 		}
-		prompt, paths, err := references(x.Prompt, lookup)
+		prompt, paths, err := references(x.Prompt, lookup, names)
 		if err != nil {
 			return "", err
 		}

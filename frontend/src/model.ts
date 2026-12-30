@@ -214,10 +214,28 @@ export function formatPrompt(
   all: ReturnType<typeof resources>,
 ) {
   const used: string[] = [];
-  const formatted = prompt.replace(/@\{[^}]+\}/g, (key) => {
+  const numbered = prompt.replace(/@\{[^}]+\}/g, (key) => {
     if (!all.some((a) => a.tag === key)) return key;
     if (!used.includes(key)) used.push(key);
     return "@图片" + (used.indexOf(key) + 1);
   });
+  const formatted = numbered
+    .split("\n")
+    .map((line) => {
+      // Keep in sync with labelReferences in assets.go.
+      if (!line.includes("资源引用")) return line;
+      return line.replace(
+        /@图片(\d+)/g,
+        (token, n: string, offset: number, text: string) => {
+          const name = all.find((a) => a.tag === used[+n - 1])?.name;
+          if (!name) return token;
+          const rest = text.slice(offset + token.length);
+          // Already labelled text must not grow a second name.
+          if (rest.startsWith("：") || rest.startsWith(":")) return token;
+          return token + "：" + name;
+        },
+      );
+    })
+    .join("\n");
   return { formatted, used };
 }

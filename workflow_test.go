@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"image"
 	"image/png"
 	"net/url"
@@ -13,12 +14,174 @@ import (
 
 func TestReferenceOrderAndMissingResources(t *testing.T) {
 	lookup := map[string]string{"@{hero}": "a.png", "@{hall}": "b.png"}
-	_, paths, e := references("@{hall} @{hero} @{hall}", lookup)
+	names := map[string]string{"@{hero}": "Hero", "@{hall}": "Hall"}
+	_, paths, e := references("@{hall} @{hero} @{hall}", lookup, names)
 	if e != nil || len(paths) != 2 || paths[0] != "b.png" || paths[1] != "a.png" {
 		t.Fatalf("Unexpected export order: %v, %v", paths, e)
 	}
-	if _, _, e = references("@{unknown}", lookup); e == nil {
+	if _, _, e = references("@{unknown}", lookup, names); e == nil {
 		t.Fatal("Unknown asset was accepted")
+	}
+}
+
+func TestResourceLineCarriesAssetNames(t *testing.T) {
+	lookup := map[string]string{"@{hero}": "a.png", "@{hall}": "b.png", "@{hero:views}": "c.png"}
+	names := map[string]string{"@{hero}": "Hero", "@{hall}": "Hall", "@{hero:views}": "Hero · 三视图"}
+	cases := []struct {
+		name, prompt, want string
+		overrides          map[string]string
+	}{
+		{
+			name:   "labels the resource line only",
+			prompt: "资源引用（按出场顺序）：@{hall}、@{hero}、@{hall}\n中景，@{hero} 站在 @{hall} 的门前。",
+			want:   "资源引用（按出场顺序）：@图片1：Hall、@图片2：Hero、@图片1：Hall\n中景，@图片2 站在 @图片1 的门前。",
+		},
+		{
+			name:   "prompts without a resource line stay unchanged",
+			prompt: "中景，@{hero} 站在 @{hall} 的门前。",
+			want:   "中景，@图片1 站在 @图片2 的门前。",
+		},
+		{
+			name:   "three view names follow the editor",
+			prompt: "资源引用：@{hero:views}、@{hero}",
+			want:   "资源引用：@图片1：Hero · 三视图、@图片2：Hero",
+		},
+		{
+			name:   "already labelled references are kept",
+			prompt: "资源引用：@{hall}、@图片1：Hall、@图片2: Hall",
+			want:   "资源引用：@图片1：Hall、@图片1：Hall、@图片2: Hall",
+		},
+		{
+			name:   "numbers beyond the used resources are kept",
+			prompt: "资源引用：@{hall}、@图片5",
+			want:   "资源引用：@图片1：Hall、@图片5",
+		},
+		{
+			name:      "missing names leave the number bare",
+			prompt:    "资源引用：@{hall}、@{hero}",
+			want:      "资源引用：@图片1：Hall、@图片2",
+			overrides: map[string]string{"@{hall}": "Hall"},
+		},
+		{
+			name:   "half width colon counts as a label",
+			prompt: "资源引用：@{hall}、@图片1: Hall",
+			want:   "资源引用：@图片1：Hall、@图片1: Hall",
+		},
+		{
+			name:   "zero is not a reference number",
+			prompt: "资源引用：@{hall}、@图片0",
+			want:   "资源引用：@图片1：Hall、@图片0",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			list := names
+			if c.overrides != nil {
+				list = c.overrides
+			}
+			prompt, paths, e := references(c.prompt, lookup, list)
+			if e != nil || prompt != c.want {
+				t.Fatalf("Got %q, want %q (%v)", prompt, c.want, e)
+			}
+			if c.name == "labels the resource line only" && (len(paths) != 2 || paths[0] != "b.png" || paths[1] != "a.png") {
+				t.Fatalf("Export order changed: %v", paths)
+			}
+		})
+	}
+}
+
+func TestAssetNamesMatchCatalogs(t *testing.T) {
+	v := View{Text: make([]string, len(dirs))}
+	v.Text[3] = `[{"id":"hero","name":"Hero"},{"id":"bad id","name":"Bad"}]`
+	v.Text[4] = `[{"id":"hall","name":"Hall"}]`
+	v.Text[5] = `[{"id":"cup","name":"Cup"}]`
+	want := map[string]string{
+		"@{hero}":       "Hero",
+		"@{hero:views}": "Hero · 三视图",
+		"@{hall}":       "Hall",
+		"@{cup}":        "Cup",
+	}
+	got := assetNames(v)
+	if len(got) != len(want) {
+		t.Fatalf("Got %v", got)
+	}
+	for tag, name := range want {
+		if got[tag] != name {
+			t.Fatalf("%s: got %q, want %q", tag, got[tag], name)
+		}
+	}
+	if _, ok := got["@{bad id}"]; ok {
+		t.Fatal("Unusable ID produced a name")
+	}
+}
+
+func TestExportLabelsResourceLine(t *testing.T) {
+	a := App{dir: filepath.Join(t.TempDir(), "chapter")}
+	if err := createChapter(a.dir, "Source", blank()); err != nil {
+		t.Fatal(err)
+	}
+	v, err := a.Refresh()
+	if err != nil {
+		t.Fatal(err)
+	}
+	confirm := func(i int, content string) {
+		t.Helper()
+		v, err = a.Save(v, i, content, Step{Prompt: "Generate"}, "confirm")
+		if err != nil {
+			t.Fatalf("Stage %d: %v", i, err)
+		}
+	}
+	confirm(1, "Rewrite")
+	confirm(2, "Script")
+	confirm(4, `[{"id":"hall","name":"Hall","description":"Large"}]`)
+	confirm(5, `[{"id":"cup","name":"Cup","description":"Blue","prompt3D":"3D动漫风格 cup"}]`)
+	confirm(3, `[{"id":"hero","name":"Hero","description":"3D动漫风格 tall"}]`)
+	for _, path := range []string{keys(7, "hall")[0], keys(8, "cup")[0], keys(6, "hero")[0], keys(6, "hero")[1]} {
+		f, err := os.Create(filepath.Join(a.dir, path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = png.Encode(f, image.NewRGBA(image.Rect(0, 0, 1, 1)))
+		_ = f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	const shots = `[{"id":"shot","seconds":1,"frame":"Wide","prompt":"资源引用（按出场顺序）：@{hall}、@{hero}、@{hall}、@{hero:views}、@{cup}\n场景描述：@{hero} 站在 @{hall} 里，拿着 @{cup}。"}]`
+	v, err = a.Save(v, 9, shots, v.Steps[9], "draft")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := a.Export(v.Hashes[9])
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(a.dir, out, "001", "prompt.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "资源引用（按出场顺序）：@图片1：Hall、@图片2：Hero、@图片1：Hall、@图片3：Hero · 三视图、@图片4：Cup\n场景描述：@图片2 站在 @图片1 里，拿着 @图片4。"
+	if string(b) != want {
+		t.Fatalf("Got %q, want %q", b, want)
+	}
+	b, err = os.ReadFile(filepath.Join(a.dir, out, "001", "shot.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shot struct {
+		References []string `json:"references"`
+	}
+	if err := json.Unmarshal(b, &shot); err != nil {
+		t.Fatal(err)
+	}
+	wantPaths := []string{keys(7, "hall")[0], keys(6, "hero")[0], keys(6, "hero")[1], keys(8, "cup")[0]}
+	if len(shot.References) != len(wantPaths) {
+		t.Fatalf("Got %v, want %v", shot.References, wantPaths)
+	}
+	for i, p := range wantPaths {
+		if shot.References[i] != p {
+			t.Fatalf("Got %v, want %v", shot.References, wantPaths)
+		}
 	}
 }
 
