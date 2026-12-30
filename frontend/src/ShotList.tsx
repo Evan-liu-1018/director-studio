@@ -21,6 +21,7 @@ export function ShotList({ v, draft, edit, copy, disabled }: Props) {
   function update(change: Partial<Shot>) {
     edit(toText(updateAt(arr, n, change)));
   }
+  /* eslint-disable react-hooks/purity -- add 只作为按钮 onClick 事件处理器调用，不会在渲染期执行；镜头 ID 需要时间戳保证唯一 */
   function add() {
     pick(arr.length);
     edit(
@@ -34,6 +35,7 @@ export function ShotList({ v, draft, edit, copy, disabled }: Props) {
       ),
     );
   }
+  /* eslint-enable react-hooks/purity */
   function remove() {
     edit(toText(removeAt(arr, n)));
   }

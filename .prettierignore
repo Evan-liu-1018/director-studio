@@ -1,0 +1,15 @@
+# 依赖与构建产物
+frontend/node_modules
+frontend/dist
+build
+
+# Wails 生成物（由 wails 自动写入，不手工格式化）
+frontend/wailsjs
+
+# 锁文件与校验文件
+frontend/package-lock.json
+frontend/package.json.md5
+
+# 脚本与文档保持原样，避免无意义的大 diff
+scripts
+*.md

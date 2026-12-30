@@ -109,6 +109,7 @@ export function Studio({
   const skipImage = image && !images.length && v.Unlocked[i];
   const needsPrompt = i > 0 && !skipImage && !step.Prompt.trim();
   const restore = v.Restore[v.Files[i]];
+  const currentHash = v.Hashes[i];
   const originalHash = useRef("");
   const [recovery, setRecovery] = useState(initial.Recovery);
   const writes = useRef(Promise.resolve());
@@ -141,7 +142,7 @@ export function Studio({
       hadDraft.current = true;
       void queueRecovery({
         Stage: i,
-        Hash: originalHash.current || v.Hashes[i],
+        Hash: originalHash.current || currentHash,
         Draft: draftChanged ? draft : null,
         Prompt: edits.Prompt ?? null,
         ViewsPrompt: edits.ViewsPrompt ?? null,
@@ -149,7 +150,7 @@ export function Studio({
       }).catch(() => notice("自动保存失败，请手动保存草稿"));
     }, 2000);
     return () => clearTimeout(timer);
-  }, [recovery, busy, dirty, i, v.Hashes[i], draft, edits]);
+  }, [recovery, busy, dirty, i, currentHash, draft, edits]);
   function resume() {
     if (!recovery) return;
     const j = recovery.Stage;
@@ -224,6 +225,7 @@ export function Studio({
       )
         return;
       patch({ ...edits, [key]: value });
+      // eslint-disable-next-line react-hooks/refs -- applyDefault 只作为按钮 onClick 调用，focusPrompt 在事件处理期读写 ref
       focusPrompt(key);
     }
     return {
@@ -408,7 +410,13 @@ export function Studio({
     load(await api.Refresh());
   }
   async function removeImage(path: string) {
-    if (!(await ask("将这张图片移到本章历史目录？分镜中的资源引用会保留。", "移除图片"))) return;
+    if (
+      !(await ask(
+        "将这张图片移到本章历史目录？分镜中的资源引用会保留。",
+        "移除图片",
+      ))
+    )
+      return;
     await api.RemoveImage(path, v.Images[path]);
     load(await api.Refresh());
   }
@@ -426,7 +434,8 @@ export function Studio({
   const allow = !busy && !locked && !conflict;
   const canLaunch = allow && !needsViews && !skipImage && !restore;
   const canConfirm = allow && !(restore && !draftChanged);
-  const canExport = !busy && !conflict && v.Unlocked[9] && !draftChanged && !!draft.trim();
+  const canExport =
+    !busy && !conflict && v.Unlocked[9] && !draftChanged && !!draft.trim();
   const canEdit = !busy && !conflict && (v.Unlocked[i] || draftChanged);
   const canSave = canEdit && dirty;
   function stageStatus() {
@@ -454,7 +463,9 @@ export function Studio({
         <div className="spacer" />
         {!v.Unlocked[j] && <Lock />}
         {preparation && v.Confirmed[j] && <Check className="ok" />}
-        {preparation && v.Unlocked[j] && !v.Confirmed[j] && <div className="dot" />}
+        {preparation && v.Unlocked[j] && !v.Confirmed[j] && (
+          <div className="dot" />
+        )}
       </button>
     );
   }
@@ -554,7 +565,10 @@ export function Studio({
               </button>
             ) : (
               <>
-                <button disabled={!canSave} onClick={() => run(() => save("draft"))}>
+                <button
+                  disabled={!canSave}
+                  onClick={() => run(() => save("draft"))}
+                >
                   <Save />
                   {i === 9 ? "保存分镜" : "保存草稿"}
                 </button>

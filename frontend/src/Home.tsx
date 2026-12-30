@@ -90,6 +90,7 @@ export function App() {
     const handle = (event: PromiseRejectionEvent) =>
       notify(String(event.reason));
     window.addEventListener("unhandledrejection", handle);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 挂载后读取 Go 端的偏好设置与工作区列表，属于与外部系统的同步
     void reload();
     return () => window.removeEventListener("unhandledrejection", handle);
   }, []);

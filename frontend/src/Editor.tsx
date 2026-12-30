@@ -157,6 +157,7 @@ export function Editor(props: Props) {
   function change(k: number, changes: Partial<Asset>) {
     edit(toText(updateAt(arr!, k, changes)));
   }
+  /* eslint-disable react-hooks/purity -- add 只作为按钮 onClick 事件处理器调用，不会在渲染期执行；资源 ID 需要时间戳保证唯一 */
   function add() {
     edit(
       toText(
@@ -164,6 +165,7 @@ export function Editor(props: Props) {
       ),
     );
   }
+  /* eslint-enable react-hooks/purity */
   function remove(k: number) {
     edit(toText(removeAt(arr!, k)));
   }
