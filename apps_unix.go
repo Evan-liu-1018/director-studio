@@ -20,9 +20,9 @@ func openLink(target, link string) bool {
 	return exec.Command("/usr/bin/open", link).Run() == nil
 }
 
-// A successful open -a can still land on a Chromium error page for an unregistered scheme.
-func doubaoPrefillPath(target string) string {
-	if runtime.GOOS != "darwin" || !strings.EqualFold(filepath.Base(target), "Doubao.app") {
+// Confirm through Info.plist that the app declares the workbuddy scheme, so open -a cannot hand the URL to an app that never registered it.
+func workbuddyPrefillPath(target string) string {
+	if runtime.GOOS != "darwin" || !strings.EqualFold(filepath.Base(target), "WorkBuddy.app") {
 		return ""
 	}
 	data, err := exec.Command("/usr/bin/plutil", "-extract", "CFBundleURLTypes", "json", "-o", "-", filepath.Join(target, "Contents", "Info.plist")).Output()
@@ -32,7 +32,7 @@ func doubaoPrefillPath(target string) string {
 	}
 	for _, entry := range types {
 		for _, scheme := range entry.CFBundleURLSchemes {
-			if strings.EqualFold(scheme, "doubao") {
+			if strings.EqualFold(scheme, "workbuddy") {
 				return target
 			}
 		}

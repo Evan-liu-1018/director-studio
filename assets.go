@@ -37,6 +37,11 @@ var reserved = regexp.MustCompile("^(con|prn|aux|nul|com[0-9]|lpt[0-9])$")
 var decoders = make(chan struct{}, 2)
 var ref = regexp.MustCompile(`@\{([a-z][a-z0-9-]*)(:views)?\}`)
 
+// usableID keeps image lookup and reference resolution on the same ID rules as validation.
+func usableID(id string) bool {
+	return validID.MatchString(id) && !reserved.MatchString(id) && !strings.HasSuffix(id, "-views")
+}
+
 func assets(text string) []Asset {
 	var list []Asset
 	if json.Unmarshal([]byte(text), &list) != nil {
@@ -54,7 +59,7 @@ func keys(i int, id string) []string {
 func imageKeys(text string, i int) []string {
 	var out []string
 	for _, item := range assets(text) {
-		if validID.MatchString(item.ID) {
+		if usableID(item.ID) {
 			out = append(out, keys(i, item.ID)...)
 		}
 	}
@@ -64,7 +69,7 @@ func available(v View) map[string]string {
 	m := map[string]string{}
 	for i := 3; i <= 5; i++ {
 		for _, item := range assets(v.Text[i]) {
-			if !validID.MatchString(item.ID) {
+			if !usableID(item.ID) {
 				continue
 			}
 			p := keys(i+3, item.ID)
@@ -147,7 +152,7 @@ func validate(v View, i int, text string) error {
 		}
 		list := assets(text)
 		for _, x := range list {
-			if !validID.MatchString(x.ID) || reserved.MatchString(x.ID) || strings.HasSuffix(x.ID, "-views") || ids[x.ID] || strings.TrimSpace(x.Name) == "" || strings.TrimSpace(x.Description) == "" {
+			if !usableID(x.ID) || ids[x.ID] || strings.TrimSpace(x.Name) == "" || strings.TrimSpace(x.Description) == "" {
 				return fmt.Errorf("资源字段不完整或 ID 无效、重复：%s", x.ID)
 			}
 			ids[x.ID] = true
@@ -307,7 +312,7 @@ func (a *App) Preview(path string, large bool) (string, error) {
 	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(b.Bytes()), e
 }
 func (a *App) Upload(path string) error {
-	src, e := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{Filters: []runtime.FileFilter{{DisplayName: "Image", Pattern: "*.png;*.jpg;*.jpeg"}}})
+	src, e := runtime.OpenFileDialog(a.context(), runtime.OpenDialogOptions{Filters: []runtime.FileFilter{{DisplayName: "Image", Pattern: "*.png;*.jpg;*.jpeg"}}})
 	if e != nil || src == "" {
 		return e
 	}

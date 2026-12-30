@@ -21,6 +21,12 @@ func (a *App) RemoveRecent(path string) error {
 	return saveSettings(s)
 }
 
+// isRealDir reports whether path is a directory that is not a symbolic link.
+func isRealDir(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0
+}
+
 func validateTrashTarget(path string) error {
 	invalid := errors.New("无法确认章节目录，未删除文件")
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path || filepath.Dir(path) == path {

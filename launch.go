@@ -35,7 +35,7 @@ func (a *App) Reveal() error {
 
 func (a *App) Copy(text string) error {
 	if runtime.GOOS != "darwin" {
-		return wr.ClipboardSetText(a.ctx, text)
+		return wr.ClipboardSetText(a.context(), text)
 	}
 
 	// Finder launches may lack the UTF-8 locale used by pbcopy and pbpaste.
@@ -74,50 +74,16 @@ func validateLaunchPrompt(v View, i int, target string) error {
 }
 
 func (a *App) Launch(i int, task, version, targetImage string) (bool, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	r, e := os.OpenRoot(a.dir)
+	// prepareLaunch may panic on unexpected state; keep the unlock deferred so the app never deadlocks.
+	var app, path, dir string
+	var e error
+	func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		app, path, e = a.prepareLaunch(i, task, version, targetImage)
+		dir = a.dir
+	}()
 	if e != nil {
-		return false, e
-	}
-	defer r.Close()
-	v, e := read(r)
-	if e != nil {
-		return false, e
-	}
-	if i < 1 || i > 9 || !v.Unlocked[i] || v.Hashes[i] != version {
-		return false, errors.New("阶段尚未解锁或已变化，请刷新后重试")
-	}
-	if err := validateLaunchPrompt(v, i, targetImage); err != nil {
-		return false, err
-	}
-	if v.Restore[file(i)] != "" {
-		return false, errors.New("请先恢复已关联的资源 ID")
-	}
-	app := v.Steps[i].App
-	name := dirs[i]
-	if i >= 6 && i <= 8 {
-		found := false
-		for _, key := range imageKeys(v.Text[i-3], i) {
-			if targetImage != "" && key != targetImage {
-				continue
-			}
-			found = true
-			if e = archive(r, key); e != nil {
-				return false, e
-			}
-		}
-		if !found {
-			return false, errors.New("目标图片不存在")
-		}
-		if targetImage != "" {
-			name += "-" + filepath.Base(targetImage)
-		}
-	} else if e = archive(r, file(i)); e != nil {
-		return false, e
-	}
-	path := fmt.Sprintf(".director/tasks/%s-%d.md", name, time.Now().UnixNano())
-	if e = write(r, path, []byte(task)); e != nil {
 		return false, e
 	}
 	content := task
@@ -128,12 +94,18 @@ func (a *App) Launch(i int, task, version, targetImage string) (bool, error) {
 		return false, e
 	}
 	if app == "Codex" {
-		link := "codex://new?path=" + url.QueryEscape(a.dir) + "&prompt=" + url.QueryEscape(content)
-		if openLink("", strings.ReplaceAll(link, "+", "%20")) {
+		link := "codex://new?path=" + escapeQuery(dir) + "&prompt=" + escapeQuery(content)
+		if openLink("", link) {
 			return true, nil
 		}
 	}
-	s, e := settings()
+	// Reading the preferences file under the lock avoids racing Configure's rename on Windows.
+	var s Settings
+	func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		s, e = settings()
+	}()
 	if e != nil {
 		return false, e
 	}
@@ -147,9 +119,8 @@ func (a *App) Launch(i int, task, version, targetImage string) (bool, error) {
 		}
 		return false, fmt.Errorf("未找到 %s，任务已复制。请在偏好设置中重新检测或选择应用", app)
 	}
-	if doubaoPrefillPath(target) != "" {
-		link := "doubao://flow/chat/chat_page?open_new_conversation=1&input_text=" + strings.ReplaceAll(url.QueryEscape(task), "+", "%20")
-		if openLink(target, link) {
+	if workbuddyPrefillPath(target) != "" {
+		if openLink(target, workbuddyLink("请读取 "+path+" 并按照其中的要求执行。", dir)) {
 			return true, nil
 		}
 	}
@@ -162,6 +133,82 @@ func (a *App) Launch(i int, task, version, targetImage string) (bool, error) {
 		return false, fmt.Errorf("无法打开 %s，已复制到剪贴板，请手动打开并粘贴", app)
 	}
 	return false, nil
+}
+
+// prepareLaunch keeps every read and write of the chapter inside the caller's lock.
+func (a *App) prepareLaunch(i int, task, version, targetImage string) (app, path string, e error) {
+	r, e := os.OpenRoot(a.dir)
+	if e != nil {
+		return "", "", e
+	}
+	defer r.Close()
+	v, e := read(r)
+	if e != nil {
+		return "", "", e
+	}
+	if i < 1 || i > 9 || !v.Unlocked[i] || v.Hashes[i] != version {
+		return "", "", errors.New("阶段尚未解锁或已变化，请刷新后重试")
+	}
+	if err := validateLaunchPrompt(v, i, targetImage); err != nil {
+		return "", "", err
+	}
+	if pendingRestore(v, i) {
+		return "", "", errors.New("请先恢复已关联的资源 ID")
+	}
+	app = v.Steps[i].App
+	name := dirs[i]
+	if i >= 6 && i <= 8 {
+		found := false
+		for _, key := range imageKeys(v.Text[i-3], i) {
+			if targetImage != "" && key != targetImage {
+				continue
+			}
+			found = true
+			if e = archive(r, key); e != nil {
+				return "", "", e
+			}
+		}
+		if !found {
+			return "", "", errors.New("目标图片不存在")
+		}
+		if targetImage != "" {
+			name += "-" + filepath.Base(targetImage)
+		}
+	} else if e = archive(r, file(i)); e != nil {
+		return "", "", e
+	}
+	path = fmt.Sprintf(".director/tasks/%s-%d.md", name, time.Now().UnixNano())
+	if e = write(r, path, []byte(task)); e != nil {
+		return "", "", e
+	}
+	return app, path, nil
+}
+
+// A missing linked ID blocks the catalogs it feeds as well as the stages generated from them.
+// Defensive: stages 6-9 are already locked while a catalog awaits restore, because Confirmed
+// requires an empty Restore entry; keep the mapping explicit for direct callers.
+func pendingRestore(v View, i int) bool {
+	switch {
+	case i >= 3 && i <= 5:
+		return v.Restore[file(i)] != ""
+	case i >= 6 && i <= 8:
+		return v.Restore[file(i-3)] != ""
+	case i == 9:
+		return v.Restore[file(3)] != "" || v.Restore[file(4)] != "" || v.Restore[file(5)] != ""
+	}
+	return false
+}
+
+func escapeQuery(s string) string {
+	return strings.ReplaceAll(url.QueryEscape(s), "+", "%20")
+}
+
+func workbuddyLink(prompt, cwd string) string {
+	link := "workbuddy://task?action=start&prompt=" + escapeQuery(prompt)
+	if cwd != "" {
+		link += "&cwd=" + escapeQuery(cwd)
+	}
+	return link
 }
 
 func installedApp(path string) bool {

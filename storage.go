@@ -49,7 +49,7 @@ type History struct {
 	Bytes int64
 }
 
-var backupName = regexp.MustCompile(`^[0-9]{19}-([a-z0-9-]+\.png|original\.md|rewrite\.md|script\.md|characters\.json|scenes\.json|props\.json|portraits\.json|locations\.json|objects\.json|shots\.json)$`)
+var backupName = regexp.MustCompile(`^[0-9]{19}-([a-z0-9-]+\.png|original\.md|rewrite\.md|script\.md|characters\.json|scenes\.json|props\.json|shots\.json)$`)
 var taskName = regexp.MustCompile(`^0[1-9]-[a-z]+(-[a-z0-9-]+\.png)?-[0-9]{19}\.md$`)
 
 func (a *App) ChapterHistory(dir string, clear bool, includeTasks bool) (History, error) {

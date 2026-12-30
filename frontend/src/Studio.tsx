@@ -1,18 +1,13 @@
 import { useState, useEffect, useRef, useMemo } from "react";
 import {
-  ArrowLeft,
   Check,
   Lock,
-  Copy,
   RefreshCw,
   FolderInput,
   Save,
   Sparkles,
-  ArrowUpRight,
   Download,
-  Eye,
   ChevronRight,
-  Clapperboard,
 } from "lucide-react";
 import {
   api,
@@ -21,19 +16,20 @@ import {
   list,
   type Shot,
   num,
-  promptExamples,
-  viewsExample,
   resources,
-  task,
   type Asset,
+  type Edits,
+  type PromptKey,
   type Recovery,
   type Settings,
   type View,
 } from "./model";
-import { Dropdown } from "./Dropdown";
-import { Modal, ask } from "./Modal";
+import { task } from "./task";
+import { ask } from "./Modal";
 import { Editor } from "./Editor";
-type PromptKey = "Prompt" | "ViewsPrompt";
+import { Inspector } from "./Inspector";
+import { StageNav } from "./StageNav";
+import { StudioModals } from "./StudioModals";
 type Props = {
   initial: View;
   onDirty: (dirty: boolean) => void;
@@ -57,11 +53,7 @@ export function Studio({
 }: Props) {
   const [v, set] = useState(initial),
     [i, select] = useState(initialStage(initial));
-  const [edits, patch] = useState<{
-      Prompt?: string;
-      ViewsPrompt?: string;
-      appOverride?: string;
-    }>({}),
+  const [edits, patch] = useState<Edits>({}),
     [draft, edit] = useState(v.Text[i]),
     [raw, mode] = useState(false);
   const [busy, lock] = useState(false),
@@ -89,17 +81,20 @@ export function Studio({
     AppOverride: !!appOverride,
   };
   const appPath =
-    settings.Apps[step.App] || settings.Detected?.[step.App] || "";
-  const doubao = !!appPath && appPath === settings.DoubaoPrefillPath;
+    (step.App === "WorkBuddy" && settings.WorkBuddyPrefillPath) ||
+    settings.Apps[step.App] ||
+    settings.Detected?.[step.App] ||
+    "";
+  const workbuddy = !!appPath && appPath === settings.WorkBuddyPrefillPath;
   const launchLabel =
-    step.App === "Codex" || doubao
+    step.App === "Codex" || workbuddy
       ? "在 " + step.App + " 中打开"
       : "复制并打开 " + step.App;
   const launchHint =
     step.App === "Codex"
       ? "尝试新建对话并预填指令，确认后手动发送。"
-      : doubao
-        ? "尝试新建对话并预填。若输入框为空，请粘贴已复制的任务。"
+      : workbuddy
+        ? "尝试新建对话并预填任务指令，确认后手动发送。"
         : "复制完整任务并打开应用，请在新对话中粘贴。";
   const draftChanged = draft !== v.Text[i];
   const dirty =
@@ -387,7 +382,7 @@ export function Studio({
         notice(
           "已请求在 " +
             step.App +
-            " 中预填，请检查内容。若为空或不完整，可手动粘贴。",
+            " 中预填，请检查内容后手动发送。若为空或不完整，可手动粘贴。",
         );
       } else if (step.App === "Codex") {
         notice("指令已复制，请在 Codex 中打开本章目录后粘贴。");
@@ -439,8 +434,8 @@ export function Studio({
     if (dirty) return "尚未保存";
     if (!v.Unlocked[i]) return "等待前序确认";
     if (i >= v.Confirmed.length) return "";
-    if (v.Confirmed[i]) return "已确认";
     if (needsPrompt) return "缺少提示词";
+    if (v.Confirmed[i]) return "已确认";
     return draft ? "待审核" : "等待结果";
   }
   const state = stageStatus();
@@ -466,29 +461,14 @@ export function Studio({
   const navigation = labels.map(navigationItem);
   return (
     <main className="studio">
-      <aside>
-        <button onClick={() => move(-1)}>
-          <ArrowLeft />
-          返回工作区
-        </button>
-        <div className="row">
-          <h4>章节准备</h4>
-          <small>{done} / 5</small>
-        </div>
-        <progress value={done} max={5} />
-        {navigation.slice(0, v.Confirmed.length)}
-        <div className="row">
-          <h4>创作工作台</h4>
-        </div>
-        {navigation.slice(v.Confirmed.length)}
-        <div className="spacer" />
-        <button disabled={busy} onClick={() => run(() => showHistory(false))}>
-          清理历史文件
-        </button>
-        <small className="dir" title={v.Dir}>
-          {v.Dir}
-        </small>
-      </aside>
+      <StageNav
+        v={v}
+        done={done}
+        busy={busy}
+        navigation={navigation}
+        move={move}
+        onHistory={() => run(() => showHistory(false))}
+      />
       <section className="center">
         <div className="row toolbar">
           <h2>{labels[i]}</h2>
@@ -603,149 +583,50 @@ export function Studio({
           </footer>
         )}
       </section>
-      <aside className="inspector">
-        {i === 0 ? (
-          <>
-            <Clapperboard />
-            <h3>章节原文</h3>
-            <p>原文修改后需重新确认改文、剧本和三份清单。已有文件会保留。</p>
-          </>
-        ) : (
-          <>
-            <h3>
-              <Sparkles />
-              AI 创作
-            </h3>
-            <div className="row">
-              <label>执行软件 · {appOverride ? "本章指定" : "沿用默认"}</label>
-              {appOverride && (
-                <button
-                  disabled={busy}
-                  onClick={() => patch({ ...edits, appOverride: "" })}
-                >
-                  跟随默认
-                </button>
-              )}
-            </div>
-            <Dropdown
-              label="执行软件"
-              value={step.App}
-              disabled={busy}
-              options={apps}
-              onChange={(appOverride) => patch({ ...edits, appOverride })}
-            />
-            <small>{launchHint}</small>
-            {i === 8 && (
-              <small>自动附上「05 道具提取」中的 3D 动漫绘图提示词。</small>
-            )}
-            {i === 7 && <small>自动附上「04 场景提取」中的场景描述。</small>}
-            {promptControls("Prompt", primaryLabel, promptExamples[i])}
-            {i === 6 &&
-              promptControls("ViewsPrompt", "三视图提示词", viewsExample)}
-            {i === 6 && !skipImage && (
-              <small>
-                单独生成三视图需先有对应形象图。批量生成会先制作形象图，再制作三视图。
-                {needsViews && "请填写三视图提示词后再生成三视图或批量执行。"}
-              </small>
-            )}
-            <button
-              disabled={busy || conflict || draftChanged}
-              onClick={() => run(() => save("config"))}
-            >
-              <Save />
-              保存阶段配置
-            </button>
-            <label>任务与输出</label>
-            <small>
-              {image ? v.Files[i] + " · PNG" : v.Files[i]}
-            </small>
-            <div className="line">
-              <button
-                disabled={i === 6 && (needsPrompt || needsViews || skipImage)}
-                onClick={() => peek(true)}
-              >
-                <Eye />
-                预览任务
-              </button>
-              <button disabled={!canLaunch} onClick={() => copy(taskText)}>
-                <Copy />
-                复制
-              </button>
-            </div>
-            <button
-              className="primary"
-              disabled={!canLaunch || draftChanged}
-              onClick={() => run(() => save("launch"))}
-            >
-              {launchLabel}
-              <ArrowUpRight />
-            </button>
-          </>
-        )}
-      </aside>
-      {recovery && (
-        <Modal title="找到未保存的草稿" close={resume} busy={busy}>
-          <p>
-            「{labels[recovery.Stage]}
-            」有未保存的修改。恢复后可继续编辑，不会直接覆盖磁盘文件。
-          </p>
-          <div className="line">
-            <button onClick={discard}>放弃草稿</button>
-            <button className="primary" onClick={resume}>
-              恢复并查看
-            </button>
-          </div>
-        </Modal>
-      )}
-      {history && (
-        <Modal
-          title="清理本章历史文件"
-          close={() => setHistory(undefined)}
-          busy={busy}
-        >
-          <p>
-            共 {history.Count} 个文件，约 {(history.Bytes / 1048576).toFixed(2)}{" "}
-            MB。清理编辑备份，保留当前文件、恢复草稿、资源清单和导出结果。
-          </p>
-          <label className="line trash-option">
-            <input
-              type="checkbox"
-              checked={includeTasks}
-              onChange={() => run(() => showHistory(!includeTasks))}
-            />
-            同时清理任务文件（已有 Codex 指令将失效）
-          </label>
-          <button
-            className="trash-confirm"
-            disabled={!history.Count}
-            onClick={() => run(clean)}
-          >
-            永久清理
-          </button>
-        </Modal>
-      )}
-      {preview && (
-        <Modal title="完整任务" close={() => peek(false)}>
-          <pre>{taskText}</pre>
-        </Modal>
-      )}
-      {catalog && (
-        <Modal title="从其他章节复制资源" close={() => source(undefined)}>
-          <p>作为新资源加入，原有条目保留。请删除不需要的重复项。</p>
-          {!catalog.items.length && <p>未找到可导入的资源</p>}
-          {catalog.items.map((x) => (
-            <button
-              className="entry"
-              key={x.id}
-              onClick={() => run(() => adopt(x.id))}
-            >
-              <b>{x.name}</b>
-              <small>{x.description}</small>
-              <FolderInput />
-            </button>
-          ))}
-        </Modal>
-      )}
+      <Inspector
+        v={v}
+        i={i}
+        busy={busy}
+        conflict={conflict}
+        draftChanged={draftChanged}
+        image={image}
+        skipImage={skipImage}
+        needsPrompt={needsPrompt}
+        needsViews={needsViews}
+        step={step}
+        appOverride={appOverride}
+        apps={apps}
+        launchHint={launchHint}
+        launchLabel={launchLabel}
+        canLaunch={canLaunch}
+        taskText={taskText}
+        primaryLabel={primaryLabel}
+        edits={edits}
+        patch={patch}
+        peek={peek}
+        run={run}
+        save={save}
+        copy={copy}
+        promptControls={promptControls}
+      />
+      <StudioModals
+        recovery={recovery}
+        busy={busy}
+        resume={resume}
+        discard={discard}
+        history={history}
+        includeTasks={includeTasks}
+        closeHistory={() => setHistory(undefined)}
+        showHistory={showHistory}
+        clean={clean}
+        preview={preview}
+        taskText={taskText}
+        peek={peek}
+        catalog={catalog}
+        closeCatalog={() => source(undefined)}
+        adopt={adopt}
+        run={run}
+      />
     </main>
   );
 }

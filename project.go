@@ -64,6 +64,9 @@ func write(r *os.Root, path string, b []byte) error {
 	}
 	defer r.Remove(temp)
 	_, e = f.Write(b)
+	if e == nil {
+		e = f.Sync()
+	}
 	closeErr := f.Close()
 	if e != nil {
 		return e
@@ -342,6 +345,11 @@ func (a *App) Save(old View, i int, content string, step Step, action string) (V
 	if i < 0 || i >= 10 || old.Dir != v.Dir || len(old.Hashes) != 10 || len(old.Steps) != 10 || old.Hashes[i] != v.Hashes[i] || old.Steps[i] != v.Steps[i] {
 		return v, errors.New("文件或配置已变化，请先保留草稿并刷新")
 	}
+	switch action {
+	case "config", "draft", "confirm", "launch":
+	default:
+		return v, errors.New("未知的保存操作")
+	}
 	step.App = strings.TrimSpace(step.App)
 	step.Prompt = strings.TrimSpace(step.Prompt)
 	step.ViewsPrompt = strings.TrimSpace(step.ViewsPrompt)
@@ -391,7 +399,7 @@ func (a *App) Save(old View, i int, content string, step Step, action string) (V
 			step.Approved = v.Hashes[i]
 		}
 	}
-	if i < preparationCount && (step.Approved != v.Steps[i].Approved || !v.Confirmed[i] || i > 0 && step.Prompt != v.Steps[i].Prompt) {
+	if i < preparationCount && (step.Approved != v.Steps[i].Approved || !v.Confirmed[i]) {
 		v.invalidateDependents(i)
 		if action != "confirm" {
 			step.Approved = ""

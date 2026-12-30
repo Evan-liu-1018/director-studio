@@ -130,7 +130,8 @@ func (a *App) Library() ([]Workspace, error) {
 		}
 		children, err := os.ReadDir(base)
 		if err != nil {
-			return nil, err
+			// Degrade instead of hiding the workspace: keep it listed with no chapters.
+			children = nil
 		}
 		w := Workspace{Name: item.Name(), Chapters: []string{}}
 		for _, child := range children {
@@ -140,7 +141,7 @@ func (a *App) Library() ([]Workspace, error) {
 		}
 		last, err := lastNumber(base)
 		if err != nil {
-			return nil, err
+			last = 0
 		}
 		for _, chapter := range w.Chapters {
 			last = max(last, chapterNumber(chapter))
@@ -152,7 +153,8 @@ func (a *App) Library() ([]Workspace, error) {
 				break
 			}
 			if err != nil {
-				return nil, err
+				// Keep the current candidate rather than dropping the workspace.
+				break
 			}
 		}
 		spaces = append(spaces, w)
@@ -278,6 +280,10 @@ func (a *App) TrashWorkspace(root, space string, chapters []string) error {
 	if err != nil {
 		return err
 	}
+	rootInfo, err := os.Lstat(path)
+	if err != nil || !rootInfo.IsDir() || rootInfo.Mode()&os.ModeSymlink != 0 {
+		return errors.New("无法确认工作区目录，未删除文件")
+	}
 	entries, err := os.ReadDir(path)
 	if err != nil {
 		return err
@@ -296,10 +302,21 @@ func (a *App) TrashWorkspace(root, space string, chapters []string) error {
 	if !slices.Equal(found, chapters) {
 		return errors.New("章节列表已变化，请重新打开应用后核对")
 	}
+	now, err := os.Lstat(path)
+	if err != nil || !os.SameFile(rootInfo, now) {
+		return errors.New("无法确认工作区目录，未删除文件")
+	}
 	return trashFolder(s, path, true)
 }
 
 func trashFolder(s Settings, p string, workspace bool) error {
+	// Re-check right before deleting to narrow the window between validation and the system call.
+	if !isRealDir(p) {
+		if workspace {
+			return errors.New("无法确认工作区目录，未删除文件")
+		}
+		return errors.New("无法确认章节目录，未删除文件")
+	}
 	if err := moveToTrash(p); err != nil {
 		return errors.New("移入回收站失败，请检查文件占用和系统权限")
 	}

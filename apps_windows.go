@@ -54,8 +54,8 @@ func detectApps() map[string]string {
 	return found
 }
 
-func doubaoPrefillPath(target string) string {
-	if target != "" && strings.EqualFold(protocolApp("doubao"), target) {
+func workbuddyPrefillPath(target string) string {
+	if target != "" && strings.EqualFold(protocolApp("workbuddy"), target) {
 		return target
 	}
 	return ""

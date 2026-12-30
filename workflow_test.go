@@ -3,8 +3,11 @@ package main
 import (
 	"image"
 	"image/png"
+	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -390,5 +393,234 @@ func TestLegacyImagePromptsRequireReconfirmation(t *testing.T) {
 	}
 	if !v.Unlocked[3] || !v.Unlocked[5] || !v.Unlocked[7] {
 		t.Fatal("Legacy catalogs must remain editable and preserve scene progress")
+	}
+}
+
+func TestWorkBuddyLinkCarriesPromptAndWorkspace(t *testing.T) {
+	const prompt = "请读取 .director/tasks/scene-1.md 并按照其中的要求执行。"
+	const cwd = "/Users/me/第一章 雪夜"
+	link := workbuddyLink(prompt, cwd)
+	if !strings.HasPrefix(link, "workbuddy://task?action=start&prompt=") {
+		t.Fatalf("Unexpected WorkBuddy link shape: %s", link)
+	}
+	if strings.Contains(link, "+") {
+		t.Fatalf("Spaces must be percent-encoded: %s", link)
+	}
+	parsed, err := url.Parse(link)
+	if err != nil {
+		t.Fatalf("WorkBuddy link must parse: %v", err)
+	}
+	query := parsed.Query()
+	if parsed.Scheme != "workbuddy" || parsed.Host != "task" {
+		t.Fatalf("WorkBuddy link must target the task host: %s", link)
+	}
+	if query.Get("action") != "start" || query.Get("prompt") != prompt || query.Get("cwd") != cwd {
+		t.Fatalf("WorkBuddy link lost its parameters: %v", query)
+	}
+	if plain := workbuddyLink(prompt, ""); strings.Contains(plain, "cwd=") || !strings.HasPrefix(plain, "workbuddy://task?") {
+		t.Fatalf("WorkBuddy link without workspace must omit cwd: %s", plain)
+	}
+	if workbuddyPrefillPath("") != "" {
+		t.Fatal("An empty target cannot prefill WorkBuddy")
+	}
+}
+
+func TestWorkBuddyPrefillPathRequiresScheme(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("Info.plist scheme inspection only runs on macOS")
+	}
+	const plist = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key><array><string>workbuddy</string></array></dict></array></dict></plist>`
+	makeApp := func(scheme string) string {
+		t.Helper()
+		app := filepath.Join(t.TempDir(), "WorkBuddy.app")
+		contents := filepath.Join(app, "Contents")
+		if err := os.MkdirAll(contents, 0755); err != nil {
+			t.Fatal(err)
+		}
+		info := strings.Replace(plist, "<string>workbuddy</string>", "<string>"+scheme+"</string>", 1)
+		if err := os.WriteFile(filepath.Join(contents, "Info.plist"), []byte(info), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return app
+	}
+	if app := makeApp("workbuddy"); workbuddyPrefillPath(app) != app {
+		t.Fatal("An app declaring the workbuddy scheme should be used for prefill")
+	}
+	if app := makeApp("workbuddy-ai"); workbuddyPrefillPath(app) != "" {
+		t.Fatal("An app without the workbuddy scheme was used for prefill")
+	}
+	if workbuddyPrefillPath("") != "" {
+		t.Fatal("An empty target cannot prefill WorkBuddy")
+	}
+}
+
+func TestPromptChangeKeepsApproval(t *testing.T) {
+	a := App{dir: filepath.Join(t.TempDir(), "chapter")}
+	if err := createChapter(a.dir, "Source", blank()); err != nil {
+		t.Fatal(err)
+	}
+	v, err := a.Refresh()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, text := range []string{"Source", "Rewrite", "Script"} {
+		v, err = a.Save(v, i, text, Step{Prompt: "Adapt"}, "confirm")
+		if err != nil || !v.Confirmed[i] {
+			t.Fatalf("Stage %d: %v", i, err)
+		}
+	}
+	step := v.Steps[1]
+	step.Prompt = "Adapt in first person"
+	v, err = a.Save(v, 1, "Rewrite", step, "config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !v.Confirmed[1] || !v.Unlocked[2] || v.Steps[1].Prompt != step.Prompt {
+		t.Fatal("Editing a prompt should keep the confirmation and downstream access")
+	}
+}
+
+func TestSaveRejectsUnknownAction(t *testing.T) {
+	a := App{dir: filepath.Join(t.TempDir(), "chapter")}
+	if err := createChapter(a.dir, "Source", blank()); err != nil {
+		t.Fatal(err)
+	}
+	v, err := a.Refresh()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(filepath.Join(a.dir, manifest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.Save(v, 0, "Changed", v.Steps[0], "publish"); err == nil {
+		t.Fatal("Unknown save action was accepted")
+	}
+	after, err := os.ReadFile(filepath.Join(a.dir, manifest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != string(after) {
+		t.Fatal("Unknown save action modified the chapter configuration")
+	}
+}
+
+// The 6-9 branches of pendingRestore are defensive: Confirmed already requires an empty Restore
+// entry, so those stages stay locked. This test pins the mapping itself.
+func TestPendingRestoreCoversImageAndShotStages(t *testing.T) {
+	v := View{Restore: map[string]string{}}
+	for i := 1; i <= 9; i++ {
+		if pendingRestore(v, i) {
+			t.Fatalf("Stage %d should not wait for a restore", i)
+		}
+	}
+	for _, catalog := range []int{3, 4, 5} {
+		v.Restore[file(catalog)] = "saved"
+		for i := 1; i <= 9; i++ {
+			want := i == catalog || i == catalog+3 || i == 9
+			if pendingRestore(v, i) != want {
+				t.Fatalf("Stage %d restore state for catalog %d: %v", i, catalog, pendingRestore(v, i))
+			}
+		}
+		delete(v.Restore, file(catalog))
+	}
+}
+
+func TestLaunchBlocksCatalogAwaitingRestore(t *testing.T) {
+	a := App{dir: filepath.Join(t.TempDir(), "chapter")}
+	if err := createChapter(a.dir, "Source", blank()); err != nil {
+		t.Fatal(err)
+	}
+	r, err := os.OpenRoot(a.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	const hero = `[{"id":"hero","name":"Hero","description":"Blue"}]`
+	const shots = `[{"id":"shot","seconds":1,"frame":"Wide","prompt":"Pan @{hero}"}]`
+	for i, text := range []string{"Source", "Rewrite", "Script", hero, "[]", "[]"} {
+		if err := write(r, file(i), []byte(text)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := write(r, file(9), []byte(shots)); err != nil {
+		t.Fatal(err)
+	}
+	v, err := read(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range v.Confirmed {
+		v.Steps[i].Prompt = "Generate"
+		v.Steps[i].Approved = v.Hashes[i]
+	}
+	if err := put(r, manifest, v.Project); err != nil {
+		t.Fatal(err)
+	}
+	// Opening once records the catalog snapshot the restore path depends on.
+	if _, err = openChapter(r); err != nil {
+		t.Fatal(err)
+	}
+	if err := write(r, file(3), []byte("[]")); err != nil {
+		t.Fatal(err)
+	}
+	v, err = openChapter(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Restore[file(3)] != hero || !v.Unlocked[3] {
+		t.Fatalf("Stage 3 should stay editable while its catalog awaits restore: %v, %v", v.Restore, v.Unlocked)
+	}
+	if _, err = a.Launch(3, "task", v.Hashes[3], ""); err == nil || err.Error() != "请先恢复已关联的资源 ID" {
+		t.Fatalf("Launch should block a catalog awaiting restore: %v", err)
+	}
+}
+
+func TestImageKeysSkipUnusableIDs(t *testing.T) {
+	const catalog = `[{"id":"hero"},{"id":"hero-views"},{"id":"con"},{"id":"com1"},{"id":"Hero"}]`
+	got := imageKeys(catalog, 6)
+	if len(got) != 2 || got[0] != "06-portraits/hero.png" || got[1] != "06-portraits/hero-views.png" {
+		t.Fatalf("Unusable IDs produced image keys: %v", got)
+	}
+	v := View{Text: make([]string, len(dirs))}
+	v.Text[3] = catalog
+	lookup := available(v)
+	if lookup["@{hero}"] != "06-portraits/hero.png" || lookup["@{hero:views}"] != "06-portraits/hero-views.png" {
+		t.Fatalf("Usable IDs must stay referenceable: %v", lookup)
+	}
+	if _, ok := lookup["@{con}"]; ok {
+		t.Fatal("A reserved ID became referenceable")
+	}
+	if _, ok := lookup["@{hero-views}"]; ok {
+		t.Fatal("A suffixed ID became referenceable")
+	}
+}
+
+func TestChapterNumberingSurvivesRename(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		want int
+	}{{"第12章", 12}, {"第0章", 0}, {"序章", 0}, {"第十二章", 0}} {
+		if got := chapterNumber(c.name); got != c.want {
+			t.Fatalf("chapterNumber(%q) = %d, want %d", c.name, got, c.want)
+		}
+	}
+	base := t.TempDir()
+	if err := os.WriteFile(filepath.Join(base, marker), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := rememberNumber(filepath.Join(base, "第7章")); err != nil {
+		t.Fatal(err)
+	}
+	if last, err := lastNumber(base); err != nil || last != 7 {
+		t.Fatalf("Highest chapter number was not remembered: %d, %v", last, err)
+	}
+	if err := rememberNumber(filepath.Join(base, "第3章")); err != nil {
+		t.Fatal(err)
+	}
+	if last, err := lastNumber(base); err != nil || last != 7 {
+		t.Fatalf("A smaller chapter number replaced the highest one: %d, %v", last, err)
 	}
 }

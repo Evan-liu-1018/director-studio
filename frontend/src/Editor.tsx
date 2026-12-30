@@ -1,16 +1,10 @@
-import { useEffect, useState, useRef } from "react";
-import { Plus, Trash2, ImagePlus, Copy, Upload } from "lucide-react";
-import {
-  api,
-  formatPrompt,
-  labels,
-  list,
-  resources,
-  type Asset,
-  type Shot,
-  type View,
-} from "./model";
+import { useState } from "react";
+import { Plus, Trash2, ImagePlus, Upload } from "lucide-react";
+import { labels, list, resources, type Asset, type View } from "./model";
+import { append, removeAt, toText, updateAt } from "./jsonList";
 import { Modal } from "./Modal";
+import { Picture } from "./Picture";
+import { ShotList } from "./ShotList";
 type Props = {
   app: string;
   v: View;
@@ -27,187 +21,6 @@ type Props = {
   dirty: boolean;
   copy: (s: string) => void;
 };
-function Picture({ path, large = false }: { path: string; large?: boolean }) {
-  const el = useRef<HTMLImageElement>(null);
-  const [url, show] = useState(""),
-    [failed, fail] = useState(false);
-  useEffect(() => {
-    let active = true;
-    const observer = new IntersectionObserver((entries) => {
-      if (!entries[0].isIntersecting) return;
-      observer.disconnect();
-      api
-        .Preview(path, large)
-        .then((data) => {
-          if (active) show(data);
-        })
-        .catch(() => fail(true));
-    });
-    observer.observe(el.current!);
-    return () => {
-      active = false;
-      observer.disconnect();
-    };
-  }, [path, large]);
-  return (
-    <img
-      ref={el}
-      className={large ? "big" : "thumb"}
-      alt={failed ? "图片读取失败" : "预览"}
-      src={url || undefined}
-    />
-  );
-}
-function ShotList({ v, draft, edit, copy, disabled }: Props) {
-  const arr = list<Shot>(draft) ?? [];
-  const all = resources(v);
-  const [index, pick] = useState(0);
-  const n = Math.min(index, Math.max(0, arr.length - 1)),
-    shot = arr[n];
-  const input = useRef<HTMLTextAreaElement>(null);
-  const { formatted, used } = formatPrompt(shot?.prompt ?? "", all);
-  function update(change: Partial<Shot>) {
-    edit(
-      JSON.stringify(
-        arr.map((x, k) => (n === k ? { ...x, ...change } : x)),
-        null,
-        2,
-      ),
-    );
-  }
-  function add() {
-    pick(arr.length);
-    edit(
-      JSON.stringify(
-        [
-          ...arr,
-          { id: "shot-" + Date.now(), seconds: 5, frame: "", prompt: "" },
-        ],
-        null,
-        2,
-      ),
-    );
-  }
-  function remove() {
-    edit(
-      JSON.stringify(
-        arr.filter((_, k) => k !== n),
-        null,
-        2,
-      ),
-    );
-  }
-  function insert(tag: string) {
-    const field = input.current;
-    if (!field) return;
-    const start = field.selectionStart;
-    update({
-      prompt:
-        shot.prompt.slice(0, start) +
-        tag +
-        shot.prompt.slice(field.selectionEnd),
-    });
-    requestAnimationFrame(() => {
-      field.focus();
-      field.setSelectionRange(start + tag.length, start + tag.length);
-    });
-  }
-  return (
-    <>
-      <div className="row">
-        <h3>
-          {arr.length} 镜 · {arr.reduce((a, b) => a + b.seconds, 0).toFixed(1)}{" "}
-          秒
-        </h3>
-        <button disabled={disabled} onClick={add}>
-          <Plus />
-          添加镜头
-        </button>
-      </div>
-      <div className="strip">
-        {arr.map((x, k) => (
-          <button
-            key={k}
-            className={k === n ? "active" : ""}
-            onClick={() => pick(k)}
-          >
-            {String(k + 1).padStart(3, "0")} · {x.seconds}s
-          </button>
-        ))}
-      </div>
-      {!shot ? (
-        <p className="empty">等待分镜文件，或切换 JSON 粘贴结果</p>
-      ) : (
-        <section className="card">
-          <div className="line">
-            <input
-              disabled={disabled}
-              value={shot.id}
-              onChange={(e) => update({ id: e.target.value })}
-            />
-            <input
-              type="number"
-              aria-label="秒"
-              min=".1"
-              step=".1"
-              disabled={disabled}
-              value={shot.seconds}
-              onChange={(e) => update({ seconds: +e.target.value })}
-            />
-            秒
-            <button onClick={remove} disabled={disabled}>
-              <Trash2 />
-            </button>
-          </div>
-          <label>画面与运镜</label>
-          <textarea
-            disabled={disabled}
-            rows={3}
-            value={shot.frame}
-            onChange={(e) => update({ frame: e.target.value })}
-          />
-          <label>分镜提示词 · 点击下方资源插入引用</label>
-          <textarea
-            ref={input}
-            rows={5}
-            disabled={disabled}
-            value={shot.prompt}
-            onChange={(e) => update({ prompt: e.target.value })}
-          />
-          <div className="strip">
-            {all.map((x) => (
-              <button
-                key={x.tag}
-                disabled={disabled}
-                className={used.includes(x.tag) ? "asset active" : "asset"}
-                onClick={() => insert(x.tag)}
-              >
-                {v.Images[x.path] && (
-                  <Picture key={x.path + v.Images[x.path]} path={x.path} />
-                )}
-                {x.name}
-              </button>
-            ))}
-          </div>
-          <h4>导出顺序</h4>
-          {used.map((tag, k) => (
-            <span key={tag} className="tag">
-              @图片{k + 1} · {all.find((a) => a.tag === tag)?.name}
-            </span>
-          ))}
-          <p>{formatted}</p>
-          <button
-            disabled={!formatted.trim() || formatted.includes("@{")}
-            onClick={() => copy(formatted)}
-          >
-            <Copy />
-            复制编号提示词
-          </button>
-        </section>
-      )}
-    </>
-  );
-}
 export function Editor(props: Props) {
   const { v, i, draft, edit, raw, upload, disabled, dirty } = props;
   const [zoom, view] = useState("");
@@ -326,38 +139,33 @@ export function Editor(props: Props) {
         {text}
       </section>
     );
-  if (i === 9) return <ShotList {...props} />;
+  if (i === 9)
+    return (
+      <ShotList
+        v={v}
+        draft={draft}
+        edit={edit}
+        copy={props.copy}
+        disabled={disabled}
+      />
+    );
   const savedAssets = list<Asset>(v.Text[i]) ?? [];
   const linked = (id: string) =>
     v.LinkedIDs[v.Files[i]][id] === true &&
     savedAssets.some((asset) => asset.id === id);
   const lockedMessage = "已关联图片或分镜，不能修改或删除 ID";
   function change(k: number, changes: Partial<Asset>) {
-    edit(
-      JSON.stringify(
-        arr!.map((x, j) => (k === j ? { ...x, ...changes } : x)),
-        null,
-        2,
-      ),
-    );
+    edit(toText(updateAt(arr!, k, changes)));
   }
   function add() {
     edit(
-      JSON.stringify(
-        [...arr!, { id: "asset-" + Date.now(), name: "", description: "" }],
-        null,
-        2,
+      toText(
+        append(arr!, { id: "asset-" + Date.now(), name: "", description: "" }),
       ),
     );
   }
   function remove(k: number) {
-    edit(
-      JSON.stringify(
-        arr!.filter((_, j) => j !== k),
-        null,
-        2,
-      ),
-    );
+    edit(toText(removeAt(arr!, k)));
   }
   return (
     <>

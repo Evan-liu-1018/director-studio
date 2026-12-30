@@ -5,6 +5,7 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/fsnotify/fsnotify"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -24,11 +25,20 @@ import (
 var ui embed.FS
 
 type App struct {
-	ctx     context.Context
+	ctx     atomic.Pointer[context.Context]
 	mu      sync.Mutex
 	dir     string
 	watch   *fsnotify.Watcher
 	unsaved atomic.Bool
+}
+
+// The Wails context is stored on startup, so readers may run before it exists.
+// Returning Background is only a defensive fallback: Wails runtime calls still need a live context.
+func (a *App) context() context.Context {
+	if c := a.ctx.Load(); c != nil {
+		return *c
+	}
+	return context.Background()
 }
 
 func main() {
@@ -38,26 +48,26 @@ func main() {
 		SingleInstanceLock: &options.SingleInstanceLock{
 			UniqueId: "798f6941-9689-42d4-88c4-b93ffa5a36b9",
 			OnSecondInstanceLaunch: func(options.SecondInstanceData) {
-				if a.ctx != nil {
-					runtime.WindowUnminimise(a.ctx)
-					runtime.WindowShow(a.ctx)
+				if c := a.ctx.Load(); c != nil {
+					runtime.WindowUnminimise(*c)
+					runtime.WindowShow(*c)
 				}
 			},
 		},
 		OnBeforeClose: a.beforeClose,
-		OnStartup:     func(c context.Context) { a.ctx = c }, Bind: []interface{}{a}})
+		OnStartup:     func(c context.Context) { a.ctx.Store(&c) }, Bind: []interface{}{a}})
 	if err != nil {
-		println(err.Error())
+		fmt.Fprintln(os.Stderr, err)
 	}
 }
 
 type Settings struct {
-	DoubaoPrefillPath string `json:"DoubaoPrefillPath,omitempty"`
-	Root              string
-	Recent            []string
-	Apps              map[string]string
-	Defaults          []Step
-	Detected          map[string]string `json:"Detected,omitempty"`
+	WorkBuddyPrefillPath string `json:"WorkBuddyPrefillPath,omitempty"`
+	Root                 string
+	Recent               []string
+	Apps                 map[string]string
+	Defaults             []Step
+	Detected             map[string]string `json:"Detected,omitempty"`
 }
 
 func config() (string, error) {
@@ -118,21 +128,23 @@ func (a *App) ResetBrokenSettings() error {
 
 func (a *App) Settings() (Settings, error) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	s, e := settings()
-	if e == nil {
-		s.Detected = detectApps()
-		target := s.Apps["豆包"]
-		if !installedApp(target) {
-			target = s.Detected["豆包"]
-		}
-		s.DoubaoPrefillPath = doubaoPrefillPath(target)
+	a.mu.Unlock()
+	if e != nil {
+		return s, e
 	}
-	return s, e
+	// App detection reads the system only, so it stays outside the chapter lock.
+	s.Detected = detectApps()
+	target := s.Apps["WorkBuddy"]
+	if !installedApp(target) {
+		target = s.Detected["WorkBuddy"]
+	}
+	s.WorkBuddyPrefillPath = workbuddyPrefillPath(target)
+	return s, nil
 }
 func saveSettings(s Settings) error {
 	s.Detected = nil
-	s.DoubaoPrefillPath = ""
+	s.WorkBuddyPrefillPath = ""
 	p, e := config()
 	if e != nil {
 		return e
@@ -161,14 +173,14 @@ func (a *App) Configure(s Settings) error {
 	return saveSettings(s)
 }
 func (a *App) Folder() (string, error) {
-	return runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{CanCreateDirectories: true})
+	return runtime.OpenDirectoryDialog(a.context(), runtime.OpenDialogOptions{CanCreateDirectories: true})
 }
 func (a *App) SelectApp() (string, error) {
 	pattern := "*.app"
 	if platform.GOOS == "windows" {
 		pattern = "*.exe"
 	}
-	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{Filters: []runtime.FileFilter{{DisplayName: "Application", Pattern: pattern}}})
+	path, err := runtime.OpenFileDialog(a.context(), runtime.OpenDialogOptions{Filters: []runtime.FileFilter{{DisplayName: "Application", Pattern: pattern}}})
 	if err == nil && path != "" && !installedApp(path) {
 		return "", errors.New("请选择当前系统可用的应用程序")
 	}
@@ -243,7 +255,7 @@ func (a *App) monitor(p string) error {
 				tick = time.After(time.Second)
 			case <-tick:
 				tick = nil
-				runtime.EventsEmit(a.ctx, "updated", p)
+				runtime.EventsEmit(a.context(), "updated", p)
 			}
 		}
 	}()
